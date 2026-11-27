@@ -101,7 +101,7 @@ data/
 | Recurring bills + Mark Paid | Banner on Circle overview; Bills tab |
 | "Also add to Circle" checkbox | Add transaction pop-up in Personal Space |
 
-## Honest limitations (good to say in the viva)
+## Honest limitations 
 
 * **No server.** Each person runs the app on their own device and the Circle
   is a shared file (for example in a shared folder). The app re-reads the
@@ -112,7 +112,3 @@ data/
   A PIN per person would be the next step.
 * **Roles are enforced by the app, not by the file.** A person who edits the
   JSON by hand could bypass them (a real product would use a server).
-
-## Reset everything
-
-Close the app and delete the `data` folder.
