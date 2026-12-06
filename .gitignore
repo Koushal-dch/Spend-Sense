@@ -1,3 +1,13 @@
 data/
 __pycache__/
 *.pyc
+data/
+runtime/
+__pycache__/
+*.pyc
+*.log
+*.tmp
+*.exe
+*.zip
+.env
+.venv/

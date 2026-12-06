@@ -1,114 +1,46 @@
-# SpendSense - Personal Space + Shared Circle
+# SpendSense for Windows
 
-A Python / Tkinter expense tracker with two completely separate spaces:
+SpendSense is a portable, offline desktop application for personal finances and shared household expenses. This release uses a redesigned HTML, CSS and JavaScript interface in a Microsoft Edge app window and keeps the SpendSense finance engine and JSON data format.
 
-* **My Personal Space**: private income, personal budget, personal expenses.
-* **My Circle**: a shared space for a family or flatmates: shared budget,
-  who spent what, allowances, recurring bills.
+## Open the app
 
-## Run it
+1. Extract the entire Windows x64 ZIP into a writable folder such as Documents.
+2. Open the extracted **SpendSense** folder and double-click **SpendSense.exe**.
+3. Create a profile, or select **Import V3 data** before adding a new profile. Choose `settings.json` in the old installation's `data` folder and confirm the preview. Existing PINs, personal transactions, Circle data, and schedules migrate with the recognized files.
 
-```
-cd spendsense_circle
-python3 main.py
-```
+The ZIP includes the application runtime. You need an x64 Windows installation with Microsoft Edge or Chrome. No Python installation, Node installation, account, or internet connection is needed. The app uses a dedicated browser window without a normal browsing toolbar. A downloaded unsigned executable can trigger Windows publisher prompts.
 
-Needs only Python 3.8+ with Tkinter.
-Linux: `sudo apt install python3-tk`. Windows/Mac: included with python.org Python.
+SpendSense creates a `data` folder beside the executable on first use. Keep the extracted folder together. For a move to a different PC, export a backup first or copy the whole data folder when the app is closed.
 
-Run the automatic tests (no window needed): `python3 test_logic.py`
+## What you can do
 
-## First-time walk-through (about 2 minutes)
+| Area | Features |
+| --- | --- |
+| Personal Space | Add and edit income and expenses. View monthly balances, budget, and spending chart. Filter, sort, export, and undo deletions in History. |
+| Insights and planning | Browse six months of data. Set category budgets, reserve money for savings goals, and schedule private monthly income or expenses. |
+| My Circle | Create or link a Circle JSON. See spending, members, contributions, allowances and bills. Edit permitted expenses, split costs by equal shares, exact amounts or percentages, and track settlements and activity. |
+| Settings and privacy | Switch light and dark appearance, skip or disable the intro, enable Reduce Motion, lock individual profiles with a PIN, and export or restore private backups. |
 
-1. **Add person** `Dad`. Add some income and expenses in *My Personal Space*.
-2. Switch to **My Circle** (top toggle) and **Create a Circle** ("Sharma Family").
-3. Back in Personal, add an expense and tick **Also add to Circle**.
-4. Top-right profile menu, **Switch person**, **Add person** `Son`, open
-   *My Circle*, **Join a Circle** and pick "Sharma Family".
-5. As Dad (organizer): **Members**, **Set allowance** for Son; **Bills**, add Wi-Fi.
-6. As Son: add a shared expense and watch the budget bar and allowance react.
+Use the sidebar to switch Personal and Circle. **Ctrl+N** opens the Add form for the active space. Dialogs support normal keyboard navigation and Escape. An Undo action appears for five seconds after a deletion.
 
-## Project structure
+## Data and recovery
 
-| File | Job |
-|---|---|
-| `main.py` | Starts the app |
-| `app.py` | Main window, top toggle, profile picker, safe Circle read-modify-write, alerts, toast |
-| `personal_view.py` | My Personal Space (Overview + History tabs, Add/Edit pop-up) |
-| `circle_view.py` | My Circle (Overview, Expenses, Members, Bills tabs + dialogs) |
-| `widgets.py` | Reusable flat UI parts: buttons, pill toggle, tabs, progress bar, donut, table, dialog |
-| `theme.py` | Colours and fonts (light / dark) |
-| `logic.py` | All rules and calculations. **No Tkinter**, easy to test |
-| `storage.py` | JSON reading/writing, validation, schema |
-| `test_logic.py` | 18 automatic tests of the rules and the file handling |
+- Import copies the existing files. It keeps the original installation available. Local Circles imported from the same data folder are relinked to the new copies. External Circle paths remain linked to the original files.
+- Share only the `circle_*.json` file using a shared folder. A Circle contains Circle data. **Also add to Circle** on a new personal expense is the only bridge and deliberately copies amount, category, note and date with member attribution. Its checkbox starts clear.
+- Personal profiles keep their PIN material and data locally. PINs are salted and hashed and enter a 30-second cooldown after five wrong attempts. A PIN is a convenience lock. Files and ZIP backups are plain local data that someone with filesystem access can read.
+- The app keeps up to two validated prior versions of each changed JSON. A restore previews what it will replace and confirms before writing. Other protected profiles may need to verify their PIN. A copied backup contains private data and belongs in a private location.
+- Multiple cooperating SpendSense processes serialize writes to the same physical file. Independently synchronized file copies can still conflict. Own-file and organizer permissions are enforced by the app.
 
-## How privacy works (the key idea for the viva)
+## Source and development
 
-```
-data/
-  settings.json                who uses this app + theme
-  personal_dad.json            PRIVATE: income, personal budget, personal expenses
-  personal_son.json            PRIVATE
-  circle_sharma-family.json    SHARED: members, shared budget, shared expenses
-```
+`desktop.py` serves the app over a loopback-only connection with a per-launch token. `web/` contains the interface. `Launcher.cs` builds the Windows executable and provides native file pickers. `engine/` in the release contains the existing business and storage logic. The app has no CDN assets or public web endpoint. The CPython license is in `runtime/LICENSE.txt`.
 
-* The Circle screens only ever open the **Circle file**. The code in
-  `circle_view.py` never reads a personal file, so personal income cannot
-  leak into the Circle.
-* The Circle file stores *contributions* (amounts a person chooses to put in),
-  never anyone's income.
-* The only bridge is the **Also add to Circle** checkbox. It is **off by
-  default**, appears only for **new expenses**, and copies one expense
-  (amount, category, note, date) into the Circle.
+For the workspace source layout, run `python desktop.py --serve` from this folder using Python 3.12 and open the printed local URL in a browser. Source mode accepts paths typed into file forms. The portable executable supplies Windows file pickers. To build the ZIP, run `python package_windows.py --python-runtime "<installed CPython 3.12 x64 directory>"` from the source folder. The build uses the Windows .NET Framework C# compiler. Run `python -m unittest -v test_desktop` for the service tests.
 
-## Data schema
+## Check on your Windows display
 
-`personal_<id>.json`
-```
-{ "profile": {"id": "son", "name": "Son"}, "budget": 8000.0,
-  "circle_file": null | "<path>",
-  "transactions": [ {"id": 1, "type": "expense"|"income", "amount": 250.0,
-                     "category": "Food", "note": "Lunch",
-                     "date": "2026-11-14", "shared": false} ],
-  "next_id": 2 }
-```
+1. Open the executable from the complete extracted folder. Check the window and taskbar icon, create a sample profile, and verify Light, Dark, and Reduce Motion.
+2. Resize the app or move it between monitors. Check that tables scroll, forms keep their buttons visible, and keyboard focus remains visible.
+3. Browse to an existing Circle file or deliberately share a new sample expense. Review the Circle totals, record an example settlement, then delete and undo an entry.
+4. Use Browse on backup and restore to exercise the native Windows dialogs. Cancel a preview, then confirm using fictional or copied data.
 
-`circle_<name>.json`
-```
-{ "name": "Sharma Family", "organizer": "dad", "budget": 30000.0,
-  "members": [ {"id": "dad", "name": "Dad", "allowance": 0.0} ],
-  "transactions": [ {"id": 1, "kind": "expense"|"contribution",
-                     "member": "dad", "amount": 1200.0,
-                     "category": "Groceries", "note": "", "date": "2026-11-14"} ],
-  "bills": [ {"id": 1, "name": "Wi-Fi", "amount": 999.0, "due_day": 5,
-              "category": "Bills", "last_paid": "2026-10",
-              "created": "2026-09-01"} ] }
-```
-
-## Requirement checklist
-
-| Requirement | Where |
-|---|---|
-| Privacy-first shared budget | Separate files; contributions only (`storage.py`, `circle_view.py`) |
-| Personal vs Circle dual view | Top pill toggle in `app.py` |
-| Member attribution | Every Circle entry has `member`; shown in the "Added by" column |
-| Clean, non-congested UI | Tabs per space; adding happens in pop-ups; one idea per card |
-| Budget alerts Green, Yellow, Red + 80% alert | `logic.budget_level`, `ProgressBar`, pop-up warning |
-| Contribution summary | "Members" card: contributed / spent per person |
-| Filter by member / category | Filters on the Expenses tab |
-| Export monthly report | "Export report" (.csv for Excel or .txt) |
-| Allowance sub-limit | Organizer: Members, Set allowance; shown to everyone |
-| Recurring bills + Mark Paid | Banner on Circle overview; Bills tab |
-| "Also add to Circle" checkbox | Add transaction pop-up in Personal Space |
-
-## Honest limitations 
-
-* **No server.** Each person runs the app on their own device and the Circle
-  is a shared file (for example in a shared folder). The app re-reads the
-  latest file before every change and checks for changes every 3 seconds, but
-  it is not real-time like WhatsApp.
-* **No passwords.** Anyone at your computer could switch to your profile. The
-  privacy here is *between the personal and shared data*, not a lock screen.
-  A PIN per person would be the next step.
-* **Roles are enforced by the app, not by the file.** A person who edits the
-  JSON by hand could bypass them (a real product would use a server).
