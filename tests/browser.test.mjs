@@ -97,14 +97,17 @@ test('mobile navigation, chart details and dark appearance work with reduced mot
     await dialog.getByRole('button',{name:'Save',exact:true}).click();
     await dialog.waitFor({state:'hidden'});
     await page.getByRole('button',{name:'New transaction',exact:true}).click();
+    const save=dialog.getByRole('button',{name:'Save transaction',exact:true});
+    assert.equal(await save.evaluate(el=>el.getBoundingClientRect().bottom<=el.closest('dialog').getBoundingClientRect().bottom),true);
     await dialog.getByLabel('Amount (₹)',{exact:true}).fill('25');
     await dialog.getByLabel('Category',{exact:true}).fill('Groceries');
-    await dialog.getByRole('button',{name:'Save transaction',exact:true}).click();
+    await save.click();
     await dialog.waitFor({state:'hidden'});
     await page.locator('.chart summary').tap();
     await page.getByText('100% of ₹25.00 spent this month').waitFor();
     const ledger=nav.getByRole('link',{name:'Ledger'});
     await ledger.tap();
+    await page.getByRole('heading',{name:'Ledger',exact:true}).waitFor();
     assert.equal(await ledger.getAttribute('aria-current'),'page');
     assert.equal(await main.evaluate(el=>document.activeElement===el),true);
     await page.keyboard.press('Shift+Tab');

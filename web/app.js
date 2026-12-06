@@ -264,7 +264,7 @@ function options(items, current) {
 }
 
 function select(name,label,items,current,extra = "") {
-  return '<label>' + esc(label) + '<select name="' + name + '" ' + extra + ">" +
+  return '<label>' + esc(label) + '<select aria-label="' + esc(label) + '" name="' + name + '" ' + extra + ">" +
     options(items,current) + "</select></label>";
 }
 

@@ -68,7 +68,7 @@ const upsert = (ledger,key,record) => {
   else ledger[key][index] = record;
 };
 function form(title,fields,onSave,label='Save',setup) {
-  editor.innerHTML = '<form><h2 id="form-title">'+title+'</h2>'+fields+'<p role="alert"></p><div class="actions"><button class="primary" type="submit">'+label+'</button><button type="button" data-cancel>Cancel</button></div></form>';
+  editor.innerHTML = '<form><h2 id="form-title">'+title+'</h2>'+fields+'<p role="alert"></p><footer class="actions form-actions"><button class="primary" type="submit">'+label+'</button><button type="button" data-cancel>Cancel</button></footer></form>';
   const element = editor.querySelector('form');
   const cancel = element.querySelector('[data-cancel]');
   cancel.onclick = () => editor.close();

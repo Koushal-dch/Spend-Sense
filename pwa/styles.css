@@ -236,4 +236,6 @@ code { overflow-wrap: anywhere; }
   #notice:not(:empty) { bottom: calc(4.3rem + env(safe-area-inset-bottom)); }
   dialog { margin: auto auto 0; width: 100%; max-width: none; max-height: 91dvh; border-radius: 1.5rem 1.5rem 0 0; padding-bottom: max(1rem,env(safe-area-inset-bottom)); }
   dialog input, dialog select { font-size: 1rem; }
+  dialog:has(.form-actions) { padding-bottom: 0; scroll-padding-bottom: 5rem; }
+  .form-actions { position: sticky; bottom: 0; background: var(--surface); border-top: 1px solid var(--edge); padding: .65rem 0 max(.65rem,env(safe-area-inset-bottom)); }
 }

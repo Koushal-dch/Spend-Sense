@@ -332,7 +332,9 @@ dialog::backdrop { background: #10292199; backdrop-filter: blur(3px); }
   .breakdown { grid-template-columns: 1fr; }
   .field-grid { grid-template-columns: 1fr; }
   .page-head { margin-bottom: 15px; }
-  dialog { width: 100%; max-width: none; margin: auto auto 0; border-radius: 24px 24px 0 0; }
-  .sheet-content { padding-bottom: max(22px,env(safe-area-inset-bottom)); }
+  dialog { width: 100%; max-width: none; margin: auto auto 0; border-radius: 24px 24px 0 0; scroll-padding-bottom: 5rem; }
+  .sheet-content { padding-bottom: 0; }
+  .sheet-content .form-footer { position: sticky; bottom: 0; background: var(--surface); border-top: 1px solid var(--line);
+    padding: .65rem 0 max(.65rem,env(safe-area-inset-bottom)); }
 }
 
