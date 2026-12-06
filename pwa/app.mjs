@@ -6,8 +6,14 @@ import {checkReceipts,downloadFile,prepareReceipt,privateBackup,readBackup} from
 
 const main = document.querySelector('main'), editor = document.querySelector('#editor'), notice = document.querySelector('#notice');
 const routes = ['overview','ledger','plan','circles','settings'];
-editor.addEventListener('close',()=>{if (!editor.open) editor.replaceChildren();});
 let state, filter = '', categoryFilter = '', selected = new Set(), timer, revisionBusy = false;
+let renderedRoute, renderedChart;
+const themeKey = 'keepaside-appearance';
+function appearance(theme) {
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+  else delete document.documentElement.dataset.theme;
+}
+try { appearance(localStorage.getItem(themeKey)); } catch { /* Use the system theme when storage is unavailable. */ }
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel('rupeeweave-updates') : null;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const route = () => routes.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
@@ -42,6 +48,20 @@ async function update(change, redraw=true) {
   if (redraw) render();
 }
 const commit = (change,redraw) => update(next=>change(next.ledger),redraw);
+let editorTrigger;
+editor.addEventListener('close',async ()=>{
+  if (editor.open) return;
+  const content = editor.firstChild;
+  if (editorTrigger && !editorTrigger.isConnected && document.activeElement===document.body) {
+    main.focus({preventScroll:true});
+  }
+  editorTrigger = null;
+  await Promise.allSettled(editor.getAnimations().map(animation=>animation.finished));
+  if (!editor.open && editor.firstChild===content) editor.replaceChildren();
+});
+editor.addEventListener('cancel',event=>{
+  if (editor.querySelector('[type=submit]:disabled')) event.preventDefault();
+});
 const upsert = (ledger,key,record) => {
   const index = ledger[key].findIndex(item=>item.id===record.id);
   if (index < 0) ledger[key].push(record);
@@ -50,18 +70,28 @@ const upsert = (ledger,key,record) => {
 function form(title,fields,onSave,label='Save',setup) {
   editor.innerHTML = '<form><h2 id="form-title">'+title+'</h2>'+fields+'<p role="alert"></p><div class="actions"><button class="primary" type="submit">'+label+'</button><button type="button" data-cancel>Cancel</button></div></form>';
   const element = editor.querySelector('form');
-  element.querySelector('[data-cancel]').onclick = () => editor.close();
+  const cancel = element.querySelector('[data-cancel]');
+  cancel.onclick = () => editor.close();
   element.onsubmit = async event => {
     event.preventDefault();
     const submit = element.querySelector('button[type=submit]'), error = element.querySelector('[role=alert]');
+    const before = timer;
     error.textContent = '';
-    submit.disabled = true;
-    try { if (await onSave(Object.fromEntries(new FormData(element)),element) !== false && element.isConnected) editor.close(); }
+    submit.disabled = cancel.disabled = true;
+    try {
+      if (await onSave(Object.fromEntries(new FormData(element)),element) !== false && editor.open && element.isConnected) {
+        editor.close();
+        if (timer===before && /^(Save|Remove|Delete)/.test(label)) flash(/^(Remove|Delete)/.test(label) ? 'Removed.' : 'Saved.');
+      }
+    }
     catch (e) { error.textContent = errorText(e); }
-    finally { submit.disabled = false; }
+    finally { submit.disabled = cancel.disabled = false; }
   };
   setup?.(element);
-  if (!editor.open) editor.showModal();
+  if (!editor.open) {
+    editorTrigger = document.activeElement;
+    editor.showModal();
+  }
 }
 function addAccount(id) {
   const account = state.ledger.accounts.find(a=>a.id===id);
@@ -113,8 +143,27 @@ function addEntry(id,template=false) {
 const sorts = (a,b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id);
 const entryLabel = e => '<strong>'+esc(e.note || e.category)+'</strong><br><small>'+esc([e.date,accountName(e.account),e.kind==='transfer'?'→ '+accountName(e.to):e.category,e.tags,e.kind==='transfer'?(e.cleared && isCleared(e,e.to)?'Both cleared':''):(e.cleared?'Cleared':'')].filter(Boolean).join(' · '))+'</small>';
 const entryAmount = e => '<strong>'+({expense:'−',income:'+',transfer:''}[e.kind])+money(e.amount)+'</strong>';
+function spending(entries,date) {
+  const totals = new Map();
+  for (const entry of entries) {
+    if (entry.kind!=='expense' || entry.date.slice(0,7)!==date.slice(0,7) || entry.date>date) continue;
+    totals.set(entry.category,(totals.get(entry.category) ?? 0)+entry.amount);
+  }
+  const categories = [...totals].sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0]));
+  if (!categories.length) return '<p class="muted">This month’s expenses will appear here by category.</p>';
+  const total = categories.reduce((sum,[,value])=>sum+value,0);
+  const chart = categories.length>5
+    ? [...categories.slice(0,5),['Remaining categories',categories.slice(5).reduce((sum,[,value])=>sum+value,0)]]
+    : categories;
+  return '<div class="chart">'+chart.map(([name,value])=>{
+    const share = Math.round(value/total*100);
+    return '<details><summary><span>'+esc(name)+'<strong>'+money(value)+'</strong></span>'+
+      '<progress aria-label="'+esc(name)+' share of spending" max="'+total+'" value="'+value+'"></progress></summary>'+
+      '<p class="muted">'+share+'% of '+money(total)+' spent this month</p></details>';
+  }).join('')+'</div>';
+}
 function overview() {
-  const ledger = state.ledger, forecast = plan(ledger,today());
+  const ledger = state.ledger, date = today(), forecast = plan(ledger,date);
   const dueSoon = new Date();
   dueSoon.setDate(dueSoon.getDate()+7);
   const upcoming = ledger.bills.filter(b=>b.due<=today(dueSoon)).toSorted((a,b)=>a.due.localeCompare(b.due));
@@ -122,10 +171,14 @@ function overview() {
     '<section class="panel hero"><h2>Safe to spend</h2><strong>'+money(forecast.safe)+'</strong><p class="muted">Cash less card debt, bills due by month end and goal reservations.</p></section>'+
     '<div class="grid">'+[['Cash and bank',forecast.cash],['Card debt',forecast.debt],['Bills due',forecast.due],['Month-end cash',forecast.forecast]]
       .map(([label,value])=>panel(label,'<strong class="stat">'+money(value)+'</strong>')).join('')+'</div>'+
-    panel('Accounts',list(ledger.accounts.map(a=>row('<strong>'+esc(a.name)+'</strong><br><small>'+esc(a.kind)+' · '+money(balance(ledger,a,today(),true))+' cleared</small>',
-      '<strong>'+money(balance(ledger,a,today()))+'</strong>'+button('Edit','account',a.id)+button('Reconcile','reconcile',a.id))), 'Add a bank, cash or card account to start.')+button('Add account','account'))+
+    (!ledger.accounts.length?'<section class="panel onboarding"><div><h2>Start with an account</h2><p class="muted">Add a bank, cash or card account to track your balance and enter transactions.</p></div>'+
+      button('Add account','account','',true)+'</section>':'')+
+    '<div class="overview-details">'+
+    (ledger.accounts.length?panel('Accounts',list(ledger.accounts.map(a=>row('<strong>'+esc(a.name)+'</strong><br><small>'+esc(a.kind)+' · '+money(balance(ledger,a,date,true))+' cleared</small>',
+      '<strong>'+money(balance(ledger,a,date))+'</strong>'+button('Edit','account',a.id)+button('Reconcile','reconcile',a.id))), '')+button('Add account','account')):'')+
+    (ledger.accounts.length?panel('Spending this month',spending(ledger.entries,date)):'')+
     (upcoming.length?panel('Upcoming payments',list(upcoming.map(b=>row('<strong>'+esc(b.name)+'</strong><br><small>'+esc(b.due)+(b.due<today()?' · Overdue':'')+'</small>',money(b.amount)+button('Record payment','pay',b.id))),'')):'')+
-    panel('Recent activity',list(ledger.entries.toSorted(sorts).slice(0,6).map(e=>row(entryLabel(e),entryAmount(e)+button('Edit','entry',e.id)+(state.receipts[e.id]?button('Receipt','receipt-view',e.id):''))), 'Your transactions will appear here.'));
+    panel('Recent activity',list(ledger.entries.toSorted(sorts).slice(0,6).map(e=>row(entryLabel(e),entryAmount(e)+button('Edit','entry',e.id)+(state.receipts[e.id]?button('Receipt','receipt-view',e.id):''))), 'Your transactions will appear here.'))+'</div>';
 }
 function ledgerRows() {
   const entries = state.ledger.entries.filter(e=>[e.note,e.category,e.tags,accountName(e.account)].some(v=>v.toLowerCase().includes(filter.toLowerCase()))
@@ -165,6 +218,7 @@ function planPage() {
 }
 function settings() {
   return heading('Settings','Manage your data, backups and optional cloud access.')+
+    panel('Appearance','<div class="fields">'+choose('Theme','theme',[['system','System'],['light','Light'],['dark','Dark']],document.documentElement.dataset.theme ?? 'system')+'</div>')+
     panel('Data on this device','<p>Download a private JSON backup before clearing browser data or moving devices.</p><div class="actions">'+
       button('Download backup','backup')+button('Restore backup','restore')+button('Import SpendSense CSV','csv')+button('Export transactions CSV','export-csv')+'</div>')+
     panel('Receipt archive',list(Object.keys(state.receipts).map(id=>{
@@ -175,13 +229,39 @@ function settings() {
     '<div id="cloud"></div>';
 }
 function render() {
+  const current = route(), changed = renderedRoute!==current;
+  const openCategories = changed ? [] : [...main.querySelectorAll('.chart details')].map(item=>item.open);
+  const previous = document.activeElement;
+  const focusedDetails = [...main.querySelectorAll('.chart summary')].indexOf(previous);
+  const chartBefore = renderedChart;
+  renderedRoute = current;
   for (const link of document.querySelectorAll('nav a')) {
-    if (link.hash === '#'+route()) link.setAttribute('aria-current','page');
+    if (link.hash === '#'+current) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   }
-  document.querySelector('#connection').textContent = navigator.onLine ? 'Online' : 'Offline';
-  main.innerHTML = {overview,ledger:ledgerPage,plan:planPage,settings,circles:()=>heading('Circles','Share expenses and confirm settlements.')+'<div id="cloud"></div>'}[route()]();
-  if (route()==='ledger') {
+  const connection = document.querySelector('#connection');
+  connection.textContent = navigator.onLine ? 'Online' : 'Offline';
+  connection.toggleAttribute('data-offline',!navigator.onLine);
+  main.classList.toggle('route-enter',changed);
+  main.innerHTML = {overview,ledger:ledgerPage,plan:planPage,settings,circles:()=>heading('Circles','Share expenses and confirm settlements.')+'<div id="cloud"></div>'}[current]();
+  const chart = main.querySelector('.chart');
+  renderedChart = chart?.innerHTML;
+  if (chart) {
+    chart.classList.toggle('chart-enter',renderedChart!==chartBefore);
+    if (renderedChart===chartBefore) {
+      chart.querySelectorAll('details').forEach((item,index)=>{item.open = openCategories[index] ?? false;});
+      if (focusedDetails>=0) chart.querySelectorAll('summary')[focusedDetails]?.focus({preventScroll:true});
+    }
+  }
+  main.setAttribute('aria-busy','false');
+  if (current==='settings') {
+    main.querySelector('[name=theme]').onchange = event=>{
+      const theme = event.target.value;
+      appearance(theme);
+      try { localStorage.setItem(themeKey,theme); } catch { flash('Theme changed for this session.'); }
+    };
+  }
+  if (current==='ledger') {
     main.querySelector('[name=search]').oninput = event => {filter=event.target.value; main.querySelector('#results').innerHTML=ledgerRows();};
     main.querySelector('[name=categoryFilter]').onchange = event => {categoryFilter=event.target.value; main.querySelector('#results').innerHTML=ledgerRows();};
     main.querySelector('#results').onchange = event => {
@@ -190,7 +270,10 @@ function render() {
     };
   }
   const cloud = document.querySelector('#cloud');
-  if (cloud) renderCloud({cloud,route:route(),getState:()=>state,update,form,button,panel,list,row,esc,input,choose,price,flash});
+  if (cloud) {
+    cloud.innerHTML = '<div class="skeleton skeleton-tile" aria-hidden="true"></div>';
+    renderCloud({cloud,route:current,getState:()=>state,update,form,button,panel,list,row,esc,input,choose,price,flash});
+  }
 }
 const actions = {
   account:addAccount, entry:addEntry, template:id=>addEntry(id,true),
@@ -244,6 +327,7 @@ const actions = {
     editor.innerHTML = '<h2 id="form-title">Receipt</h2><img class="receipt-image" alt="Saved receipt" src="'+esc(data)+'">'+
       '<div class="actions"><a class="button" href="'+esc(data)+'" download="keepaside-receipt.jpg">Download image</a><button type="button" data-close>Close</button></div>';
     editor.querySelector('[data-close]').onclick = ()=>editor.close();
+    editorTrigger = document.activeElement;
     editor.showModal();
   },
   'receipt-remove'(id) {
@@ -338,14 +422,16 @@ main.addEventListener('click', event=>{
   try {actions[target.dataset.action](target.dataset.id);}
   catch(e) {flash(errorText(e));}
 });
+document.querySelector('.skip').addEventListener('click',event=>{event.preventDefault(); main.focus();});
 try {
   state = await load();
   render();
-  addEventListener('hashchange',()=>{render(); main.focus();});
+  addEventListener('hashchange',()=>{render(); main.focus({preventScroll:true}); scrollTo(0,0);});
   addEventListener('online',render);
   addEventListener('offline',render);
   channel?.addEventListener('message',async ()=>{if (!revisionBusy) {state=await load();render();}});
   navigator.serviceWorker?.register('./sw.js').catch(()=>flash('Offline installation could not be set up.'));
 } catch(e) {
+  main.setAttribute('aria-busy','false');
   main.textContent = errorText(e);
 }

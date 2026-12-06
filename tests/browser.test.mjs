@@ -74,3 +74,47 @@ for(const [label,options] of [['desktop',{viewport:{width:1440,height:900}}],['m
     } finally {await context.close();}
   });
 }
+
+test('mobile navigation, chart details and dark appearance work with reduced motion',async()=>{
+  const context=await browser.newContext({...devices['iPhone 13'],defaultBrowserType:undefined,
+    colorScheme:'dark',reducedMotion:'reduce'});
+  try {
+    const page=await context.newPage();
+    await page.goto(url);
+    const main=page.getByRole('main'), dialog=page.getByRole('dialog');
+    const nav=page.getByRole('navigation',{name:'Main navigation'});
+    await page.getByRole('heading',{name:'Start with an account'}).waitFor();
+    assert.equal(await nav.evaluate(el=>getComputedStyle(el).position),'fixed');
+    assert.equal(await page.locator('html').evaluate(el=>getComputedStyle(el).colorScheme),'dark');
+    const add=page.getByRole('button',{name:'Add account',exact:true});
+    await add.click();
+    assert.equal(await dialog.evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'hidden'});
+    assert.equal(await add.evaluate(el=>document.activeElement===el),true);
+    await add.click();
+    await dialog.getByLabel('Name',{exact:true}).fill('Sample account');
+    await dialog.getByRole('button',{name:'Save',exact:true}).click();
+    await dialog.waitFor({state:'hidden'});
+    await page.getByRole('button',{name:'New transaction',exact:true}).click();
+    await dialog.getByLabel('Amount (₹)',{exact:true}).fill('25');
+    await dialog.getByLabel('Category',{exact:true}).fill('Groceries');
+    await dialog.getByRole('button',{name:'Save transaction',exact:true}).click();
+    await dialog.waitFor({state:'hidden'});
+    await page.locator('.chart summary').tap();
+    await page.getByText('100% of ₹25.00 spent this month').waitFor();
+    const ledger=nav.getByRole('link',{name:'Ledger'});
+    await ledger.tap();
+    assert.equal(await ledger.getAttribute('aria-current'),'page');
+    assert.equal(await main.evaluate(el=>document.activeElement===el),true);
+    await page.keyboard.press('Shift+Tab');
+    await page.locator('.skip').evaluate(el=>el.focus());
+    await page.keyboard.press('Enter');
+    assert.equal(new URL(page.url()).hash,'#ledger');
+    await nav.getByRole('link',{name:'Settings'}).tap();
+    await page.getByLabel('Theme').selectOption('light');
+    await page.reload();
+    assert.equal(await page.getByLabel('Theme').inputValue(),'light');
+    assert.equal(await page.locator('html').evaluate(el=>getComputedStyle(el).colorScheme),'light');
+  } finally { await context.close(); }
+});

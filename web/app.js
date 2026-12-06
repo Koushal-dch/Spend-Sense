@@ -37,6 +37,8 @@ let showingIntro = false;
 let activeForm = null;
 let submitting = false;
 let stopping = false;
+let renderedView = "";
+let sheetTrigger;
 const pendingActions = new WeakSet();
 
 function esc(value) {
@@ -96,6 +98,9 @@ function render() {
   const previous = document.activeElement;
   const focusAction = previous?.dataset.action;
   const focusKey = previous?.dataset.key;
+  const view = state.profile ? [state.profile.id,space,page,plan].join("/") : "welcome";
+  const animate = renderedView !== view;
+  renderedView = view;
   root.setAttribute("aria-busy", "false");
   if (!state.profile) {
     root.innerHTML = welcome();
@@ -104,7 +109,7 @@ function render() {
     const tools = button(state.settings.theme === "dark" ? "Light" : "Dark", "theme",
                          {attrs:{"aria-label":"Switch appearance"}}) + button("Settings", "settings");
     root.innerHTML = '<div class="shell">' + rail() +
-      '<main class="workspace" id="main" tabindex="-1"><div class="toolbar"><span class="breadcrumb">' +
+      '<main class="workspace' + (animate ? ' route-enter' : '') + '" id="main" tabindex="-1"><div class="toolbar"><span class="breadcrumb">' +
       (space === "personal" ? "Personal Space" : "My Circle") + ' / ' + esc(section) +
       '</span><div class="toolbar-actions">' + tools + "</div></div>" +
       (space === "personal" ? personalPage() : circlePage()) + "</main></div>";
@@ -137,7 +142,7 @@ function rail() {
     name + '" aria-pressed="' + (space === name) + '">' + (name === "personal" ? "Personal" : "Circle") + "</button>").join("");
   const nav = pages[space].map(([id,label,symbol]) => '<button type="button" data-action="page" data-key="' + id +
     '"' + (page === id ? ' aria-current="page"' : "") + '><span class="symbol" aria-hidden="true">' +
-    symbol + "</span>" + label + "</button>").join("");
+    symbol + '</span><span class="nav-label">' + label + "</span></button>").join("");
   return '<aside class="rail">' + brand() + '<div class="space-choice" role="group" aria-label="Choose space">' +
     switches + '</div><nav class="nav" aria-label="Sections">' + nav +
     '</nav><div class="rail-footer"><p class="rail-status">Offline · Stored on this PC</p>' +
@@ -306,14 +311,17 @@ function comparison(series, names) {
   const groups = series.map(([key,first,second]) => {
     const title = monthLabel(key) + " · " + names[0] + " " + rs(first) + " · " + names[1] +
       " " + (second === null ? "unknown" : rs(second));
-    return '<div class="chart-group" title="' + esc(title) + '"><div class="chart-pair">' +
+    return '<details class="chart-group" name="comparison-point"><summary aria-label="' + esc(title) +
+      '"><span class="chart-pair" aria-hidden="true">' +
       '<span class="chart-bar" style="height:' + Math.max(0,100*(first || 0)/max).toFixed(2) + '%"></span>' +
       '<span class="chart-bar alt" style="height:' + Math.max(0,100*(second || 0)/max).toFixed(2) + '%"></span>' +
-      '</div><small>' + esc(shortMonth.format(monthDate(key))) + "</small></div>";
+      '</span><small aria-hidden="true">' + esc(shortMonth.format(monthDate(key))) + '</small>' +
+      '<span class="chart-point" aria-hidden="true"><strong>' + esc(monthLabel(key)) + '</strong><br>' +
+      esc(names[0]) + ' ' + rs(first) + '<br>' + esc(names[1]) + ' ' + (second === null ? "Unknown" : rs(second)) + '</span></summary></details>';
   }).join("");
   const details = series.map(([key,first,second]) => '<tr><td>' + esc(monthLabel(key)) + '</td><td class="number">' +
     rs(first) + '</td><td class="number">' + (second === null ? "Unknown" : rs(second)) + "</td></tr>");
-  return '<div class="chart" aria-hidden="true">' + groups + '</div><div class="chart-key">' +
+  return '<div class="chart" role="group" aria-label="Six-month comparison">' + groups + '</div><div class="chart-key">' +
     names.map((name,i) => '<span><i class="swatch" style="background:' +
       (i ? "color-mix(in srgb, var(--accent) 39%, var(--line))" : "var(--accent)") +
       '" aria-hidden="true"></i>' + esc(name) + "</span>").join("") + '</div>' +
@@ -498,7 +506,10 @@ function showForm(title, body, options = {}) {
       "</button>" : "") + "</footer></form>";
   sheet.innerHTML = form;
   activeForm = options;
-  if (!sheet.open) sheet.showModal();
+  if (!sheet.open) {
+    sheetTrigger = document.activeElement;
+    sheet.showModal();
+  }
   sheet.querySelector("input:not([readonly]), select, button[type=submit]")?.focus();
 }
 
@@ -596,35 +607,26 @@ async function intro() {
     render();
     return;
   }
-  root.innerHTML = '<main class="intro" tabindex="0" role="button" aria-label="Skip introduction">' +
-    '<div><span class="brand-mark" aria-hidden="true">K</span><h1><span id="intro-title"></span>' +
-    '<span class="caret" aria-hidden="true">|</span></h1><p class="muted" id="intro-tag" hidden>Your money. Made simple.</p>' +
-    '<p class="muted">Click or press a key to skip</p></div></main>';
-  const panel = root.querySelector("main");
-  const title = root.querySelector("#intro-title");
-  const tag = root.querySelector("#intro-tag");
-  const jobs = [];
+  root.innerHTML = '<main class="intro"><div class="intro-content"><span class="brand-mark" aria-hidden="true">K</span>' +
+    '<h1>Keepaside</h1><p class="muted">Your money. Made simple.</p>' +
+    '<button class="button text" type="button">Skip introduction</button></div></main>';
+  const skipButton = root.querySelector(".intro button");
   await new Promise(resolve => {
     function finish() {
-      jobs.forEach(clearTimeout);
-      window.removeEventListener("keydown", skip);
+      clearTimeout(timer);
+      window.removeEventListener("keydown",escape);
       showingIntro = false;
       render();
+      root.querySelector("main")?.focus({preventScroll:true});
       resolve();
     }
-    function skip(event) {
-      event.preventDefault();
-      finish();
+    function escape(event) {
+      if (event.key === "Escape") finish();
     }
-    panel.addEventListener("click", finish, {once:true});
-    window.addEventListener("keydown",skip,{once:true});
-    panel.focus();
-    const times = [140,240,345,435,560,675,780,860,1030,1140];
-    times.forEach((ms,index) => jobs.push(setTimeout(() => {
-      title.textContent = "Keepaside".slice(0,index+1);
-    },ms)));
-    jobs.push(setTimeout(() => { tag.hidden = false; },1260));
-    jobs.push(setTimeout(finish,2700));
+    const timer = setTimeout(finish,1200);
+    skipButton.addEventListener("click",finish,{once:true});
+    window.addEventListener("keydown",escape);
+    skipButton.focus({preventScroll:true});
   });
 }
 
@@ -999,6 +1001,22 @@ sheet.addEventListener("submit", async event => {
 sheet.addEventListener("cancel", event => {
   event.preventDefault();
   if (!submitting) dismiss().catch(showError);
+});
+
+sheet.addEventListener("close",async () => {
+  if (sheet.open) return;
+  const content = sheet.firstChild;
+  if (sheetTrigger && !sheetTrigger.isConnected && document.activeElement === document.body) {
+    const replacement = Array.from(root.querySelectorAll("[data-action]")).find(element =>
+      element.dataset.action === sheetTrigger.dataset.action && element.dataset.key === sheetTrigger.dataset.key);
+    (replacement || root.querySelector("main"))?.focus({preventScroll:true});
+  }
+  sheetTrigger = null;
+  await Promise.allSettled(sheet.getAnimations().map(animation => animation.finished));
+  if (!sheet.open && sheet.firstChild === content) {
+    sheet.replaceChildren();
+    activeForm = null;
+  }
 });
 
 root.addEventListener("input", event => {

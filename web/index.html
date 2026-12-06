@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <title>Keepaside — Your money. Made simple.</title>
   <link rel="icon" href="/icon.ico">
@@ -10,7 +10,11 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <div id="app" aria-busy="true"><p class="loading">Opening Keepaside…</p></div>
+  <div id="app" aria-busy="true">
+    <main class="welcome"><div class="card welcome-panel loading" role="status">
+      <span class="skeleton" aria-hidden="true"></span><p>Opening Keepaside…</p>
+    </div></main>
+  </div>
   <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
   <div id="toast-region" aria-live="polite"></div>
 </body>
