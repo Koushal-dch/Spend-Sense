@@ -2,7 +2,7 @@
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 const root = new URL('../dist/',import.meta.url);
-const types = { html:'text/html; charset=utf-8', css:'text/css', js:'text/javascript', mjs:'text/javascript', webmanifest:'application/manifest+json', png:'image/png' };
+const types = { html:'text/html; charset=utf-8', css:'text/css', js:'text/javascript', mjs:'text/javascript', webmanifest:'application/manifest+json', png:'image/png', svg:'image/svg+xml' };
 const security = {
   'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer',
@@ -15,7 +15,7 @@ export function preview() {
       response.writeHead(503,{'Content-Type':'application/json','Cache-Control':'no-store'});
       return response.end(JSON.stringify({error:'This preview runs on-device features only.'}));
     }
-    if (request.method==='GET' && /^[a-zA-Z0-9._-]+\.(html|css|js|mjs|webmanifest|png)$/.test(file)) {
+    if (request.method==='GET' && /^[a-zA-Z0-9._-]+\.(html|css|js|mjs|webmanifest|png|svg)$/.test(file)) {
       try {
         const data=await readFile(new URL(file,root));
         response.writeHead(200,{...security,'Content-Type':types[file.split('.').pop()],'Cache-Control':'no-cache'});

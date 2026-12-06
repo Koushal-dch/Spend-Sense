@@ -17,7 +17,8 @@ test('two browser contexts recover from an offline sync conflict without silentl
     await button(page,'Link and sync').click();
   }
   async function account(page,name) {
-    await page.getByRole('link',{name:'Overview',exact:true}).click();
+    await settings(page);
+    await page.getByRole('link',{name:'Accounts',exact:true}).click();
     await button(page,'Add account').click();
     await modal(page).getByLabel('Name',{exact:true}).fill(name);
     await button(page,'Save').click();
@@ -60,7 +61,8 @@ test('two browser contexts recover from an offline sync conflict without silentl
     await button(a,'Download device copy').click();
     assert.equal((await download).suggestedFilename(),'keepaside-device.json');
     await chooseCloud(a);
-    await a.getByRole('link',{name:'Overview',exact:true}).click();
+    await settings(a);
+    await a.getByRole('link',{name:'Accounts',exact:true}).click();
     await a.getByText('Remote account',{exact:true}).waitFor();
     assert.equal(await a.getByText('Offline account',{exact:true}).count(),0);
   } finally {await browser.close();}
@@ -97,7 +99,6 @@ test('cloud Circle invitations, exact and percentage shares, payment, revocation
     await field(a,'Circle name').fill('Fictional household');
     await field(a,'Your display name').fill('Asha');
     await save(a);
-    await button(a,'Open').click();
     await button(a,'Invite member').click();
     await field(a,'Recipient account code').fill(member.id);
     await button(a,'Create invitation').click();
@@ -121,8 +122,26 @@ test('cloud Circle invitations, exact and percentage shares, payment, revocation
       await save(a);
       await a.getByText(note,{exact:true}).waitFor();
     }
+    await link(a,'Personal').click();
+    await button(a,'Add transaction').click();
+    await field(a,'Amount (₹)').fill('5.25');
+    await field(a,'Category').selectOption('Food');
+    await field(a,'Merchant or note').fill('Personal expense to share');
+    await field(a,'Date').fill('2026-01-18');
+    await save(a,'Save transaction');
+    await link(a,'History').click();
+    await button(a,'Share').click();
+    await button(a,'Choose').click();
+    assert.equal(await field(a,'Category').inputValue(),'Food');
+    assert.equal(await field(a,'Date').inputValue(),'2026-01-18');
+    assert.equal(await field(a,'Amount (₹)').inputValue(),'5.25');
+    await modal(a).getByRole('checkbox',{name:'Bina'}).uncheck();
+    await save(a);
+    await a.getByText('Personal expense to share',{exact:true}).waitFor();
+    await a.getByText(/Asha · Food · 2026-01-18/).waitFor();
     await b.reload();
     await button(b,'Open').click();
+    await b.getByText('Personal expense to share',{exact:true}).waitFor();
     const suggestion=b.getByText(/Bina pays Asha · ₹15.00/).locator('..').locator('..');
     await button(suggestion,'Record payment').click();
     await save(b);

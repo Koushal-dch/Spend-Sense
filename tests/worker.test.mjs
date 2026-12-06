@@ -7,7 +7,7 @@ import {handle} from '../cloud/worker.mjs';
 import {newLedger,uid} from '../pwa/ledger.mjs';
 function environment() {
   const db=new DatabaseSync(':memory:');
-  for (const version of ['0001','0002']) db.exec(readFileSync(new URL('../cloud/migrations/'+version+'.sql',import.meta.url),'utf8'));
+  for (const version of ['0001','0002','0003']) db.exec(readFileSync(new URL('../cloud/migrations/'+version+'.sql',import.meta.url),'utf8'));
   const prepare=(sql)=>({bind(...args){
     const stmt=db.prepare(sql);
     return {

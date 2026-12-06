@@ -30,7 +30,7 @@ let state = null;
 let space = "personal";
 let page = "overview";
 let selectedMonth = "";
-let plan = "goals";
+let plan = "budget";
 let toastTimer;
 let requestNumber = 0;
 let showingIntro = false;
@@ -91,7 +91,7 @@ function button(label, action, options = {}) {
 }
 
 function brand() {
-  return '<div class="brand"><span class="brand-mark" aria-hidden="true">K</span><span>Keepaside</span></div>';
+  return '<div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>Keepaside</span></div>';
 }
 
 function render() {
@@ -338,27 +338,23 @@ function insightPage(series,names,notes) {
 function personalPage() {
   const data = state.personal;
   if (page === "history") return personalHistoryPage();
-  if (page === "insights") return insightPage(data.series,["Income","Spent"],data.insights);
+  if (page === "insights") return insightPage(data.series,["Income","Expenses"],data.insights) + categoryCard(data.categories);
   if (page === "planning") return planning();
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-  const recent = [...data.rows].sort((a,b) => b.date.localeCompare(a.date) || b.id-a.id).slice(0,5);
-  return header(greeting + ", " + state.profile.name,monthLabel(selectedMonth),
-      button("+ Transaction","personal-add",{style:"primary"})) + '<div class="overview-grid">' +
-    hero("Total balance",rs(data.balance),"Available after savings: " + rs(data.balance-data.reserved)) +
-    '<section class="metrics span-5" aria-label="Monthly totals">' +
-      metric("Income this month",rs(data.income),"↓") + metric("Spent this month",rs(data.spent),"↑") + "</section>" +
-    budgetCard(data.spent,data.budget,true) + categoryCard(data.categories) +
-    card("Recent activity",personalTable(recent,false),{span:"span-12",
-      action:button("View history","page",{style:"small text",attrs:{"data-key":"history"}})}) + "</div>";
+  return header("Personal",monthLabel(selectedMonth),button("+ Add transaction","personal-add",{style:"primary"})) +
+    '<section class="hero personal-summary" aria-label="Balance and monthly totals"><p class="label">Balance</p>' +
+    '<strong class="amount">' + rs(data.balance) + '</strong><dl class="personal-totals">' +
+    '<div><dt>Income</dt><dd>' + rs(data.income) + '</dd></div>' +
+    '<div><dt>Expenses</dt><dd>' + rs(data.spent) + '</dd></div></dl></section>';
 }
 
 function planning() {
   const data = state.personal;
-  const nav = [["goals","Savings goals"],["category","Category budgets"],["recurring","Recurring transactions"]]
+  const nav = [["budget","Monthly budget"],["goals","Savings goals"],["category","Category budgets"],["recurring","Recurring transactions"]]
     .map(([id,label]) => button(label,"plan",{attrs:{"data-key":id,"aria-pressed":plan === id}})).join("");
   let panel;
-  if (plan === "goals") {
+  if (plan === "budget") {
+    panel = budgetCard(data.spent,data.budget,true);
+  } else if (plan === "goals") {
     const rows = data.goals.map(goal => "<tr><td><strong>" + esc(goal.name) + "</strong>" +
       progress(goal.saved/goal.target*100,"Goal progress") + '</td><td class="number">' + rs(goal.saved) +
       " / " + rs(goal.target) + '</td><td class="actions">' +
@@ -424,23 +420,21 @@ function circlePage() {
     const notes = circle.series.some(row => row[2] === null)
       ? ["Budget values appear from the first recorded budget onward."]
       : ["The shared budget and expenses are recorded independently of Personal Space."];
-    return insightPage(circle.series,["Spent","Budget"],notes);
+    return insightPage(circle.series,["Expenses","Budget"],notes) + categoryCard(circle.stats.by_cat);
   }
   const bill = circle.bills.find(item => ["today","overdue","soon"].includes(item.status));
   const status = bill ? (bill.status === "overdue" ? "Overdue since " : "Due ") + printedDay(bill.due) : "";
   const n = circle.members.length;
   const budgetEditable = org() && selectedMonth === state.today.slice(0,7);
   return header(circle.name,n + " member" + (n === 1 ? "" : "s") + " · " + (org() ? "Organizer" : "Member"),
-      button("Contribute","circle-contribute") + button("+ Expense","circle-add",{style:"primary"})) +
+      button("Contribute","circle-contribute") + button("+ Add expense","circle-add",{style:"primary"})) +
     '<div class="overview-grid">' + (bill ? '<div class="notice span-12"><strong>' + esc(bill.name) +
     '</strong><span>' + esc(status) + ' · ' + rs(bill.amount) + "</span>" +
     button("Mark paid","bill-pay",{style:"small",attrs:{"data-key":bill.id}}) + "</div>" : "") +
     hero("Shared spending",rs(circle.stats.spent),monthLabel(selectedMonth)) +
     '<section class="metrics span-5" aria-label="Circle totals">' + metric("Contributed",rs(circle.stats.contributed),"↓") +
     metric("Pending settlements",String(circle.outstanding.length),"↔") + "</section>" +
-    budgetCard(circle.stats.spent,circle.budget,budgetEditable) + categoryCard(circle.stats.by_cat) +
-    card("Recent Circle entries",circleTable(circle.rows.slice(0,5),false),{span:"span-12",
-      action:button("View expenses","page",{style:"small text",attrs:{"data-key":"expenses"}})}) + "</div>";
+    budgetCard(circle.stats.spent,circle.budget,budgetEditable) + "</div>";
 }
 
 function circleExpenses(circle) {
@@ -658,26 +652,54 @@ function pinForm() {
     });
 }
 
+const categoryIcons = new Map([...expenseCats,...incomeCats].map((name,index)=>[name,
+  ["🍽️","🛒","🏠","🧾","🚌","🛍️","✚","📚","🎟️","•••","👛","💼","🎓","🎁","↓"][index]]));
+const customOption = "custom:".padEnd(81,"-");
+function categoryChoices(kind,rows,current) {
+  const defaults = kind === "income" ? incomeCats : expenseCats;
+  const names = new Set([...defaults,...rows.filter(row=>!row.type || row.type===kind).map(row=>row.category),current]);
+  names.delete(undefined);
+  names.delete("Contribution");
+  return [...Array.from(names,name=>[name,(categoryIcons.get(name) || "◇")+"  "+name]),[customOption,"＋  Custom category"]];
+}
+const customCategoryField = () => '<div data-custom-category hidden>' +
+  input("custom_category","Custom category","","text",'maxlength="80" required disabled') + "</div>";
+function bindCustomCategory(form) {
+  const update = () => {
+    const custom = form.elements.category.value === customOption;
+    form.querySelector("[data-custom-category]").hidden = form.elements.custom_category.disabled = !custom;
+  };
+  formChange(form,"category",update);
+  return update;
+}
+const chosenCategory = data => data.category === customOption ? data.custom_category : data.category;
+
 function personalForm(row) {
   const current = row?.type || "expense";
   const list = current === "income" ? incomeCats : expenseCats;
-  const cats = row && !list.includes(row.category) ? [...list,row.category] : list;
+  const cats = categoryChoices(current,state.personal.rows,row?.category);
   const canShare = !row && state.personal.linked;
   showForm(row ? "Edit transaction" : "Add transaction",
     '<div class="field-grid">' +
     select("type","Type",[["expense","Expense"],["income","Income"]],current) +
     amountField(row?.amount) + "</div><div class='field-grid'>" +
-    select("category","Category",cats,row?.category || cats[0]) + dateField(row?.date || state.today) +
+    select("category","Category",cats,row?.category || list[0]) + dateField(row?.date || state.today) +
     "</div>" + input("note","Note",row?.note || "","text",'maxlength="60" autocomplete="off"') +
+    customCategoryField() +
     (canShare ? '<div id="share-expense">' + checkbox("share","Also add to Circle") +
       '<p class="muted">Copies the amount, category, note and date to the linked Circle.</p></div>' : ""),{
     caption:row ? "Save changes" : "Add transaction",
-    submit:form => commit("personal_save",{...values(form),id:row?.id, share:form.elements.share?.checked || false})
+    submit:form => {
+      const {custom_category,...data} = values(form);
+      return commit("personal_save",{...data,category:chosenCategory({...data,custom_category}),id:row?.id,share:form.elements.share?.checked || false});
+    }
   });
   const form = sheet.querySelector("form");
+  const updateCategory = bindCustomCategory(form);
   formChange(form,"type",() => {
     const kind = form.elements.type.value;
-    form.elements.category.innerHTML = options(kind === "income" ? incomeCats : expenseCats,"");
+    form.elements.category.innerHTML = options(categoryChoices(kind,state.personal.rows,row?.type===kind?row.category:undefined),"");
+    updateCategory();
     const share = form.querySelector("#share-expense");
     if (share) {
       share.hidden = kind === "income";
@@ -734,7 +756,7 @@ function circleEntryForm(row,kind) {
       "text",'inputmode="decimal"') + "</div>").join("");
   showForm(row ? "Edit shared expense" : contribution ? "Add contribution" : "Add shared expense",
     '<div class="field-grid">' + amountField(row?.amount) + dateField(row?.date || state.today) +
-    "</div>" + (!contribution ? select("category","Category",expenseCats,row?.category || expenseCats[0]) : "") +
+    "</div>" + (!contribution ? select("category","Category",categoryChoices("expense",circle.rows,row?.category),row?.category || expenseCats[0]) + customCategoryField() : "") +
     input("note","Note",row?.note || "","text",'maxlength="60" autocomplete="off"') +
     (!contribution ? select("split","Split method",[["","No split"],["equal","Equal shares"],
       ["exact","Exact amounts"],["percentage","Percentages"]],row?.split ? "exact" : "") +
@@ -751,12 +773,13 @@ function circleEntryForm(row,kind) {
           }
         }
       }
-      return commit("circle_save",{kind,id:row?.id,amount:data.amount,category:data.category,
+      return commit("circle_save",{kind,id:row?.id,amount:data.amount,category:chosenCategory(data),
         date:data.date,note:data.note,split:data.split,shares:entries});
     }
   });
   if (contribution) return;
   const form = sheet.querySelector("form");
+  bindCustomCategory(form);
   function updateSplit() {
     const mode = form.elements.split.value;
     form.querySelector("#split-members").hidden = !mode;

@@ -1,5 +1,5 @@
 
-import {allocateSplit,positive,uid,validId,validateLedger} from '../pwa/ledger.mjs';
+import {allocateSplit,positive,uid,validId,validateLedger,validDate} from '../pwa/ledger.mjs';
 const maxLedger = 512 * 1024, day = 86400;
 const json = (data,status=200,extra={})=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',...extra}});
 class Problem extends Error {constructor(status,message){super(message);this.status=status;}}
@@ -150,7 +150,7 @@ export async function handle(request,env) {
     if(!membership) stop(404,'Circle unavailable.');
     if(!action && method==='GET'){
       const members=await all('SELECT user_id AS id,name,active FROM members WHERE circle_id=? ORDER BY user_id',circle);
-      const activity=await all('SELECT id,author,recipient,kind,amount,note,shares,confirmed,confirmed_at,created FROM activity WHERE circle_id=? ORDER BY created DESC,id DESC LIMIT 500',circle);
+      const activity=await all('SELECT id,author,recipient,kind,amount,note,category,expense_date,shares,confirmed,confirmed_at,created FROM activity WHERE circle_id=? ORDER BY created DESC,id DESC LIMIT 500',circle);
       return json({members,activity:activity.map(event=>({...event,shares:event.shares?JSON.parse(event.shares):null}))});
     }
     if(method!=='POST') stop(405,'Method not allowed.');
@@ -188,6 +188,10 @@ export async function handle(request,env) {
     }
     assert(action==='expense'||action==='payment','Invalid Circle operation.');
     assert(validId(input.event) && positive(input.amount) && clean(input.note,160),'Enter an amount and description.');
+    const category = action==='expense' && input.category!==undefined ? input.category : null;
+    assert(category===null || clean(category),'Check the expense category.');
+    const expenseDate = action==='expense' && input.date!==undefined ? input.date : null;
+    assert(expenseDate===null || validDate(expenseDate),'Check the expense date.');
     const prior=await first('SELECT id FROM activity WHERE id=? AND circle_id=? AND author=? AND kind=?',input.event,circle,id,action);
     if(prior) return json({id:input.event});
     const members=await all('SELECT user_id FROM members WHERE circle_id=? AND active=1 ORDER BY user_id',circle);
@@ -205,11 +209,11 @@ export async function handle(request,env) {
       catch (error) { stop(400,error.message); }
       affected=[id,...Object.keys(parts)];
     }
-    const result=await run(`INSERT OR IGNORE INTO activity(id,circle_id,author,recipient,kind,amount,note,shares)
-      SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM activity WHERE circle_id=?)<500
+    const result=await run(`INSERT OR IGNORE INTO activity(id,circle_id,author,recipient,kind,amount,note,category,expense_date,shares)
+      SELECT ?,?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM activity WHERE circle_id=?)<500
       AND NOT EXISTS (SELECT 1 FROM json_each(?) AS required WHERE NOT EXISTS
         (SELECT 1 FROM members WHERE circle_id=? AND user_id=required.value AND active=1))`,
-      input.event,circle,id,recipient,action,input.amount,input.note.trim(),shares,circle,JSON.stringify(affected),circle);
+      input.event,circle,id,recipient,action,input.amount,input.note.trim(),category?.trim() ?? null,expenseDate,shares,circle,JSON.stringify(affected),circle);
     if(!result.meta.changes){
       const retry=await first('SELECT id FROM activity WHERE id=? AND circle_id=? AND author=? AND kind=?',input.event,circle,id,action);
       if(!retry) stop(409,'Circle activity limit reached, or the entry already exists.');

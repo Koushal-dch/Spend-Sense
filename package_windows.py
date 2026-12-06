@@ -3,7 +3,6 @@
 import argparse
 import os
 import shutil
-import struct
 import subprocess
 import tempfile
 import zipfile
@@ -23,25 +22,6 @@ def stage_runtime(source, target):
         if file.is_file() and (file.name in RUNTIME_FILES or file.suffix.lower() in {".dll", ".pyd"}):
             shutil.copyfile(file, target / file.name)
 
-def write_keepaside_icon(target):
-    """Write an opaque 32-bit Windows icon using the Keepaside mark."""
-    size = 48
-    pixels = bytearray()
-    for row in range(size - 1, -1, -1):
-        y = row / size
-        for column in range(size):
-            x = column / size
-            shelf = 0.27 < x < 0.73 and 0.60 < y < 0.68
-            bar = 0.33 < x < 0.42 and 0.37 < y < 0.61
-            fold = 0.44 < x < 0.67 and abs(y - (0.57 - (x - 0.44) * 0.87)) < 0.046
-            pixels.extend((187, 234, 221, 255) if shelf or bar or fold else (35, 42, 16, 255))
-    mask = bytes(((size + 31) // 32) * 4 * size)
-    bitmap = struct.pack("<IIIHHIIIIII", 40, size, size * 2, 1, 32, 0, len(pixels), 0, 0, 0, 0)
-    payload = bitmap + pixels + mask
-    directory = struct.pack("<3H4B2H2I", 0, 1, 1, size, size, 0, 0, 1, 32, len(payload), 22)
-    target.write_bytes(directory + payload)
-
-
 def stage_app(target, runtime, compiler):
     (target / "engine").mkdir(parents=True)
     (target / "web").mkdir()
@@ -52,7 +32,7 @@ def stage_app(target, runtime, compiler):
     for name in ("index.html", "app.css", "app.js"):
         shutil.copyfile(ROOT / "web" / name, target / "web" / name)
     icon = target / "web" / "Keepaside.ico"
-    write_keepaside_icon(icon)
+    shutil.copyfile(ROOT / "web" / "Keepaside.ico", icon)
     shutil.copyfile(ROOT / "WINDOWS.md", target / "README.md")
     stage_runtime(runtime, target / "runtime")
     subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64",

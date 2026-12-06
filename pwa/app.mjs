@@ -2,12 +2,14 @@
 import {amount,balance,categoryFor,importPreview,isCleared,money,movement,payBill,plan,today,uid,validateLedger} from './ledger.mjs';
 import {load,save} from './store.mjs';
 import {renderCloud} from './sync.mjs';
+import {categoryOptions,categoryIcon,customCategory} from './categories.mjs';
 import {checkReceipts,downloadFile,prepareReceipt,privateBackup,readBackup} from './receipts.mjs';
 
 const main = document.querySelector('main'), editor = document.querySelector('#editor'), notice = document.querySelector('#notice');
-const routes = ['overview','ledger','plan','circles','settings'];
-let state, filter = '', categoryFilter = '', selected = new Set(), timer, revisionBusy = false;
-let renderedRoute, renderedChart;
+const routes = ['overview','ledger','plan','accounts','circles','settings'];
+let state, filter = '', categoryFilter = '', kindFilter = '', monthFilter = '', selected = new Set(), timer, revisionBusy = false;
+let renderedRoute, selecting = false, sharedExpense;
+const openGroups = new Set();
 const themeKey = 'keepaside-appearance';
 function appearance(theme) {
   if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
@@ -17,17 +19,35 @@ try { appearance(localStorage.getItem(themeKey)); } catch { /* Use the system th
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel('rupeeweave-updates') : null;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const route = () => routes.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
-const heading = (title,subtitle,action='') => '<div class="heading"><div><h1>'+title+'</h1><p class="muted">'+subtitle+'</p></div>'+action+'</div>';
+const heading = (title,subtitle,action='') => '<div class="heading"><div><h1>'+title+'</h1>'+(subtitle?'<p class="muted">'+subtitle+'</p>':'')+'</div>'+action+'</div>';
 const button = (label,action,id='',primary=false) => '<button type="button" '+(primary?'class="primary" ':'')+'data-action="'+action+'" data-id="'+esc(id)+'">'+label+'</button>';
 const row = (left,right) => '<div class="row"><div>'+left+'</div><div class="actions">'+right+'</div></div>';
 const panel = (title,content) => '<section class="panel"><h2>'+title+'</h2>'+content+'</section>';
+const disclosure = (id,title,content) => '<details class="group" data-group="'+id+'" '+(openGroups.has(id)?'open':'')+'><summary>'+title+'</summary><div class="group-body">'+content+'</div></details>';
 const list = (items,empty) => items.length ? '<ul class="items">'+items.map(item=>'<li>'+item+'</li>').join('')+'</ul>' : '<p class="muted">'+empty+'</p>';
 const input = (label,key,value='',type='text',required=true,max=80) => '<label>'+label+'<input name="'+key+'" type="'+type+'" value="'+esc(value)+'" '+(required?'required ':'')+'maxlength="'+max+'"></label>';
 const price = (label,key,value='',signed=false) => '<label>'+label+'<input name="'+key+'" inputmode="decimal" value="'+esc(value)+'" pattern="'+(signed?'-?':'')+'[0-9]{1,9}([.][0-9]{1,2})?" required></label>';
 const choose = (label,key,options,value='') => '<label>'+label+'<select aria-label="'+esc(label)+'" name="'+key+'" required>'+options.map(([id,name])=>'<option value="'+esc(id)+'" '+(value===id?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select></label>';
+const categoryField = (ledger,kind,current,label='Category',placeholder) =>
+  '<div>'+choose(label,'category',categoryOptions(ledger,kind,current,placeholder),current)+
+  '<div data-custom-category hidden>'+input('Custom category','customCategory','')+'</div></div>';
+function bindCategory(form) {
+  const category = form.elements.category;
+  if (!category) return;
+  const custom = form.querySelector('[data-custom-category]');
+  const update = () => {
+    custom.hidden = form.elements.customCategory.disabled = category.value!==customCategory;
+    if (!custom.hidden) form.elements.customCategory.focus();
+  };
+  if (category.options[0].textContent==='Leave as is') category.required = false;
+  category.onchange = update;
+  update();
+}
+const readCategory = f => f.category===customCategory ? f.customCategory.trim() : f.category;
 const check = (label,key,value) => '<label class="check"><input type="checkbox" name="'+key+'" '+(value?'checked':'')+'>'+label+'</label>';
 const asPrice = p => p == null ? '' : (p/100).toFixed(2);
 const accounts = () => state.ledger.accounts.map(a=>[a.id,a.name]);
+const transactionButton = () => button('<span aria-hidden="true">+</span> Add transaction','entry','',true);
 const accountName = id => state.ledger.accounts.find(a=>a.id===id)?.name ?? '';
 const errorText = e => e instanceof Error ? e.message : 'The operation could not be completed.';
 function flash(text) {
@@ -97,29 +117,46 @@ function addAccount(id) {
   const account = state.ledger.accounts.find(a=>a.id===id);
   form(account?'Edit account':'Add account','<div class="fields">'+input('Name','name',account?.name)+
     choose('Type','kind',[['bank','Bank'],['cash','Cash'],['card','Credit card']],account?.kind)+
-    price('Starting balance (₹)','opening',asPrice(account?.opening ?? 0),true)+'</div><p class="muted">Enter a negative starting balance for credit card debt.</p>',
-    f=>commit(l=>upsert(l,'accounts',{id:account?.id ?? uid(),name:f.name.trim(),kind:f.kind,opening:amount(f.opening,true)})));
+    price('Starting balance (₹)','opening',asPrice(account?.opening ?? 0),true)+'</div><p class="muted" data-card-hint hidden>Use a minus sign for an amount you owe.</p>',
+    f=>commit(l=>upsert(l,'accounts',{id:account?.id ?? uid(),name:f.name.trim(),kind:f.kind,opening:amount(f.opening,true)})),
+    'Save',el=>{
+      const hint = el.querySelector('[data-card-hint]');
+      const updateHint = ()=>{hint.hidden=el.elements.kind.value!=='card';};
+      el.elements.kind.onchange = updateHint;
+      updateHint();
+    });
 }
 function addEntry(id,template=false) {
-  if (!accounts().length) { addAccount(); return; }
   const item = state.ledger[template?'templates':'entries'].find(e=>e.id===id);
-  form(item && !template?'Edit transaction':'New transaction','<div class="fields">'+
-    choose('Type','kind',[['expense','Expense'],['income','Income'],['transfer','Transfer / card repayment']],item?.kind)+
-    choose('Account','account',accounts(),item?.account)+
-    '<div data-destination>'+choose('To account','to',accounts(),item?.to)+'</div>'+
-    price('Amount (₹)','amount',asPrice(item?.amount))+input('Date','date',item?.date ?? today(),'date')+
-    input('Merchant or note','note',item?.note,'text',false,240)+input('Category','category',item?.category,'text',false)+
-    input('Tags','tags',item?.tags,'text',false,160)+check('Source account cleared','cleared',!template && item?.cleared)+
+  const firstAccount = accounts().length ? null : {id:uid(),name:'Cash',kind:'cash',opening:0};
+  const choices = firstAccount ? [[firstAccount.id,firstAccount.name]] : accounts();
+  const kinds = [['expense','Expense'],['income','Income']];
+  if (choices.length > 1) kinds.push(['transfer','Transfer']);
+  form(item && !template?'Edit transaction':'Add transaction',
+    '<fieldset class="kind-picker"><legend class="sr-only">Type</legend>'+kinds.map(([kind,label])=>
+      '<label><input type="radio" name="kind" value="'+kind+'" '+((item?.kind ?? 'expense')===kind?'checked':'')+'><span>'+label+'</span></label>').join('')+'</fieldset>'+
+    '<div class="entry-amount">'+price('Amount (₹)','amount',asPrice(item?.amount))+'</div>'+
+    '<div class="fields entry-fields"><div data-category><label>Category<select name="category" aria-label="Category"></select></label>'+
+    '<div data-custom-category hidden>'+input('Custom category','customCategory','')+'</div></div>'+
+    '<div data-destination>'+choose('To account','to',choices,item?.to)+'</div>'+
+    input('Merchant or note','note',item?.note,'text',false,240)+
+    '<div '+(choices.length===1?'hidden':'')+'>'+choose('Account','account',choices,item?.account ?? choices[0][0])+'</div>'+
+    input('Date','date',item?.date ?? today(),'date')+'</div>'+
+    '<details class="entry-options"><summary>More options</summary><div class="fields">'+
+    input('Tags','tags',item?.tags,'text',false,160)+check('Cleared','cleared',!template && item?.cleared)+
     '<div data-destination-clear>'+check('Destination account cleared','clearedTo',!template && (item?.clearedTo ?? item?.cleared))+'</div>'+
-    input('Save as template with name','template','','text',false)+
-    '<label>Receipt image (optional)<input type="file" name="receipt" accept="image/jpeg,image/png,image/webp"></label></div>'+
-    '<p class="muted">Receipts stay on this device and are included in private backups.</p>',async f=>{
+    input('Template name','template','','text',false)+
+    '<label>Receipt image (optional)<input type="file" name="receipt" accept="image/jpeg,image/png,image/webp"></label></div></details>',
+    async f=>{
       const id = !template && item ? item.id : uid();
       const receipt = f.receipt.size ? await prepareReceipt(f.receipt) : null;
       await update(next=>{
         const l = next.ledger;
+        if (firstAccount) l.accounts.push(firstAccount);
+        const category = f.kind==='transfer' ? 'Transfer' : readCategory(f) || categoryFor(l,f.note) || 'Uncategorized';
+        if (f.category===customCategory && !readCategory(f)) throw Error('Enter a category name.');
         const entry = {kind:f.kind,account:f.account,to:f.kind==='transfer'?f.to:'',amount:amount(f.amount),
-          note:f.note.trim(),category:f.kind==='transfer'?'Transfer':f.category.trim() || categoryFor(l,f.note) || 'Uncategorized',tags:f.tags.trim()};
+          note:f.note.trim(),category,tags:f.tags.trim()};
         const clearing = f.kind === 'transfer' ? {clearedTo:f.clearedTo==='on'} : {};
         upsert(l,'entries',{...entry,id,date:f.date,cleared:f.cleared==='on',...clearing});
         if (f.template.trim()) upsert(l,'templates',{...entry,id:uid(),name:f.template.trim()});
@@ -129,20 +166,45 @@ function addEntry(id,template=false) {
         }
       });
     },'Save transaction',el=>{
+      const category = el.elements.category;
+      const custom = el.querySelector('[data-custom-category]');
       const destination = el.querySelector('[data-destination]');
       const destinationClear = el.querySelector('[data-destination-clear]');
-      const toggle = () => {
-        const transferring = el.elements.kind.value === 'transfer';
+      const categoryGroup = el.querySelector('[data-category]');
+      const savedCategories = new Map(item && item.kind!=='transfer' ? [[item.kind,item.category]] : []);
+      const showCustom = () => {
+        custom.hidden = el.elements.customCategory.disabled = category.disabled || category.value!==customCategory;
+      };
+      const refresh = () => {
+        const kind = el.elements.kind.value, transferring = kind==='transfer';
         destination.hidden = destinationClear.hidden = !transferring;
         el.elements.to.disabled = el.elements.clearedTo.disabled = !transferring;
+        categoryGroup.hidden = category.disabled = transferring;
+        if (transferring) {
+          for (const option of el.elements.to.options) option.disabled = option.value===el.elements.account.value;
+          if (el.elements.to.selectedOptions[0]?.disabled || !el.elements.to.value) {
+            el.elements.to.value = [...el.elements.to.options].find(option=>!option.disabled).value;
+          }
+        } else {
+          const current = savedCategories.get(kind) ?? '';
+          category.replaceChildren(...categoryOptions(state.ledger,kind,current).map(([value,label])=>new Option(label,value,false,value===current)));
+        }
+        showCustom();
       };
-      el.elements.kind.onchange = toggle;
-      toggle();
+      el.querySelector('.kind-picker').onchange = refresh;
+      el.elements.account.onchange = refresh;
+      category.onchange = () => {
+        savedCategories.set(el.elements.kind.value,category.value);
+        showCustom();
+        if (!custom.hidden) el.elements.customCategory.focus();
+      };
+      el.elements.amount.setAttribute('autofocus','');
+      refresh();
     });
 }
 const sorts = (a,b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id);
-const entryLabel = e => '<strong>'+esc(e.note || e.category)+'</strong><br><small>'+esc([e.date,accountName(e.account),e.kind==='transfer'?'→ '+accountName(e.to):e.category,e.tags,e.kind==='transfer'?(e.cleared && isCleared(e,e.to)?'Both cleared':''):(e.cleared?'Cleared':'')].filter(Boolean).join(' · '))+'</small>';
-const entryAmount = e => '<strong>'+({expense:'−',income:'+',transfer:''}[e.kind])+money(e.amount)+'</strong>';
+const entryLabel = e => '<span class="entry-icon" aria-hidden="true">'+categoryIcon(e.category)+'</span><span><strong>'+esc(e.note || e.category)+'</strong><br><small>'+esc([e.date,accountName(e.account),e.kind==='transfer'?'→ '+accountName(e.to):e.category,e.tags,e.kind==='transfer'?(e.cleared && isCleared(e,e.to)?'Both cleared':''):(e.cleared?'Cleared':'')] .filter(Boolean).join(' · '))+'</small></span>';
+const entryAmount = e => '<strong class="amount-'+e.kind+'">'+({expense:'−',income:'+',transfer:''}[e.kind])+money(e.amount)+'</strong>';
 function spending(entries,date) {
   const totals = new Map();
   for (const entry of entries) {
@@ -163,96 +225,101 @@ function spending(entries,date) {
   }).join('')+'</div>';
 }
 function overview() {
-  const ledger = state.ledger, date = today(), forecast = plan(ledger,date);
-  const dueSoon = new Date();
-  dueSoon.setDate(dueSoon.getDate()+7);
-  const upcoming = ledger.bills.filter(b=>b.due<=today(dueSoon)).toSorted((a,b)=>a.due.localeCompare(b.due));
-  return heading('Overview','Your money. Made simple.',button('New transaction','entry','',true))+
-    '<section class="panel hero"><h2>Safe to spend</h2><strong>'+money(forecast.safe)+'</strong><p class="muted">Cash less card debt, bills due by month end and goal reservations.</p></section>'+
-    '<div class="grid">'+[['Cash and bank',forecast.cash],['Card debt',forecast.debt],['Bills due',forecast.due],['Month-end cash',forecast.forecast]]
-      .map(([label,value])=>panel(label,'<strong class="stat">'+money(value)+'</strong>')).join('')+'</div>'+
-    (!ledger.accounts.length?'<section class="panel onboarding"><div><h2>Start with an account</h2><p class="muted">Add a bank, cash or card account to track your balance and enter transactions.</p></div>'+
-      button('Add account','account','',true)+'</section>':'')+
-    '<div class="overview-details">'+
-    (ledger.accounts.length?panel('Accounts',list(ledger.accounts.map(a=>row('<strong>'+esc(a.name)+'</strong><br><small>'+esc(a.kind)+' · '+money(balance(ledger,a,date,true))+' cleared</small>',
-      '<strong>'+money(balance(ledger,a,date))+'</strong>'+button('Edit','account',a.id)+button('Reconcile','reconcile',a.id))), '')+button('Add account','account')):'')+
-    (ledger.accounts.length?panel('Spending this month',spending(ledger.entries,date)):'')+
-    (upcoming.length?panel('Upcoming payments',list(upcoming.map(b=>row('<strong>'+esc(b.name)+'</strong><br><small>'+esc(b.due)+(b.due<today()?' · Overdue':'')+'</small>',money(b.amount)+button('Record payment','pay',b.id))),'')):'')+
-    panel('Recent activity',list(ledger.entries.toSorted(sorts).slice(0,6).map(e=>row(entryLabel(e),entryAmount(e)+button('Edit','entry',e.id)+(state.receipts[e.id]?button('Receipt','receipt-view',e.id):''))), 'Your transactions will appear here.'))+'</div>';
+  const ledger = state.ledger, date = today(), month = date.slice(0,7);
+  const totals = {income:0, expense:0};
+  for (const entry of ledger.entries) {
+    if (entry.kind!=='transfer' && entry.date.slice(0,7)===month && entry.date<=date) totals[entry.kind] += entry.amount;
+  }
+  const total = ledger.accounts.reduce((sum,account)=>sum+balance(ledger,account,date),0);
+  const period = new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric'}).format(new Date(date+'T12:00:00'));
+  return heading('Personal','',transactionButton())+
+    '<section class="balance-card" aria-labelledby="balance-title"><div class="balance-top"><h2 id="balance-title">Balance</h2><strong>'+money(total)+'</strong></div>'+
+    '<div class="balance-period">'+esc(period)+'</div><dl class="month-totals">'+
+    '<div><dt>Income</dt><dd>'+money(totals.income)+'</dd></div><div><dt>Expenses</dt><dd>'+money(totals.expense)+'</dd></div></dl></section>';
+}
+function accountsPage() {
+  const date = today(), ledger = state.ledger;
+  return '<a class="back" href="#settings">‹ Settings</a>'+heading('Accounts','',button('Add account','account','',true))+
+    list(ledger.accounts.map(a=>row('<strong>'+esc(a.name)+'</strong><br><small>'+money(balance(ledger,a,date,true))+' cleared</small>',
+      '<strong>'+money(balance(ledger,a,date))+'</strong>'+button('Edit','account',a.id)+button('Reconcile','reconcile',a.id))),
+    'Add a bank, cash or card account.');
 }
 function ledgerRows() {
   const entries = state.ledger.entries.filter(e=>[e.note,e.category,e.tags,accountName(e.account)].some(v=>v.toLowerCase().includes(filter.toLowerCase()))
-    && (!categoryFilter || e.category===categoryFilter));
-  return list(entries.toSorted(sorts).map(e=>row('<label class="check"><input type="checkbox" data-select="'+e.id+'" '+(selected.has(e.id)?'checked':'')+' aria-label="Select '+esc(e.note||e.category)+'"><span>'+entryLabel(e)+'</span></label>',
-    entryAmount(e)+button('Edit','entry',e.id)+(state.receipts[e.id]?button('Receipt','receipt-view',e.id):''))), 'No transactions match.');
+    && (!categoryFilter || e.category===categoryFilter) && (!kindFilter || e.kind===kindFilter)
+    && (!monthFilter || e.date.startsWith(monthFilter)));
+  return list(entries.toSorted(sorts).map(e=>row(
+    (selecting?'<label class="check entry-label"><input type="checkbox" data-select="'+e.id+'" '+(selected.has(e.id)?'checked':'')+
+      ' aria-label="Select '+esc(e.note||e.category)+'">'+entryLabel(e)+'</label>':'<div class="entry-label">'+entryLabel(e)+'</div>'),
+    entryAmount(e)+(!selecting?button('Edit','entry',e.id)+(state.receipts[e.id]?button('Receipt','receipt-view',e.id):'')+
+      (e.kind==='expense' && navigator.onLine?button('Share','share',e.id):''):''))),
+  filter || categoryFilter || kindFilter || monthFilter ? 'No transactions match.' : 'Your transactions will appear here.');
 }
 function ledgerPage() {
-  return heading('Ledger','Enter, find and review transactions.',button('New transaction','entry','',true))+
-    panel('Transactions','<div class="fields">'+input('Search notes, categories, tags and accounts','search',filter,'search',false)+
-      choose('Category','categoryFilter',[['','All categories'],...[...new Set(state.ledger.entries.map(e=>e.category))].sort().map(c=>[c,c])],categoryFilter)+'</div>'+
-      '<div class="actions">'+button('Edit selected','bulk')+button('Import CSV','csv')+'</div><div id="results">'+ledgerRows()+'</div>')+
-    panel('Quick entry templates',list(state.ledger.templates.map(t=>row(esc(t.name),button('Use','template',t.id)+button('Delete','remove','templates/'+t.id))), 'Save a template name when entering a transaction.'));
+  const categories = [...new Set(state.ledger.entries.map(e=>e.category))].sort();
+  return heading('Transactions','',transactionButton())+
+    (state.ledger.entries.length?'<div class="transaction-tools">'+input('Search transactions','search',filter,'search',false)+
+      choose('Category','categoryFilter',[['','All categories'],...categories.map(c=>[c,c])],categoryFilter)+'</div>'+
+      '<div class="actions transaction-actions">'+button(selecting?'Done':'Select','select-mode')+(selecting?button('Edit selected','bulk'):'')+'</div>':'')+
+    (categories.length?disclosure('history-filters','More filters','<div class="fields">'+
+      choose('Type','kindFilter',[['','All types'],['expense','Expenses'],['income','Income'],['transfer','Transfers']],kindFilter)+
+      input('Month','monthFilter',monthFilter,'month',false)+'</div>'):'')+
+    '<div id="results">'+ledgerRows()+'</div>'+
+    (state.ledger.templates.length?disclosure('templates','Templates',list(state.ledger.templates.map(t=>row(esc(t.name),
+      button('Use','template',t.id)+button('Delete','remove','templates/'+t.id))),'')):'');
 }
 const planning = {
-  budgets:{title:'Category budgets',one:'budget',fields:(r)=>input('Category','category',r.category)+price('Monthly cap (₹)','amount',asPrice(r.amount))+
-    input('First month','start',r.start ?? today().slice(0,7),'month')+check('Carry forward cumulative unused budget','rollover',r.rollover),
-  read:f=>({category:f.category.trim(),amount:amount(f.amount),start:f.start,rollover:f.rollover==='on'}),
+  budgets:{title:'Category budgets',one:'budget',fields:(r)=>categoryField(state.ledger,'expense',r.category)+price('Monthly cap (₹)','amount',asPrice(r.amount))+
+    input('First month','start',r.start ?? today().slice(0,7),'month')+check('Carry over unused budget','rollover',r.rollover),
+  read:f=>({category:readCategory(f),amount:amount(f.amount),start:f.start,rollover:f.rollover==='on'}),
   detail:r=>esc(r.category)+'<br><small>'+money(r.spent)+' of '+money(r.cap)+' used</small>'},
   goals:{title:'Savings goals',one:'goal',fields:r=>input('Name','name',r.name)+price('Target (₹)','target',asPrice(r.target))+price('Reserved (₹)','saved',asPrice(r.saved ?? 0)),
   read:f=>({name:f.name.trim(),target:amount(f.target),saved:amount(f.saved)}),
   detail:r=>esc(r.name)+'<br><small>'+money(r.saved)+' of '+money(r.target)+' reserved</small>'},
-  bills:{title:'Bills, subscriptions and EMIs',one:'reminder',fields:r=>input('Name','name',r.name)+price('Amount due (₹)','amount',asPrice(r.amount))+
+  bills:{title:'Bills',one:'bill',fields:r=>input('Name','name',r.name)+price('Amount due (₹)','amount',asPrice(r.amount))+
     input('Next due date','due',r.due ?? today(),'date')+choose('Repeat','repeat',[['once','Once'],['monthly','Monthly']],r.repeat),
   read:(f,r)=>({name:f.name.trim(),amount:amount(f.amount),due:f.due,repeat:f.repeat,anchor:f.due===r.due?r.anchor:Number(f.due.slice(-2))}),
-  detail:r=>esc(r.name)+'<br><small>'+money(r.amount)+' · '+esc(r.due)+(r.due<today()?' · Overdue':'')+'</small>'},
-  rules:{title:'Merchant rules',one:'rule',fields:r=>input('When note contains','match',r.match)+input('Use category','category',r.category),
-  read:f=>({match:f.match.trim(),category:f.category.trim()}),detail:r=>esc(r.match)+' → '+esc(r.category)},
+  detail:r=>'<strong>'+esc(r.name)+'</strong><br><small>'+money(r.amount)+' · '+esc(r.due)+(r.due<today()?' · Overdue':'')+'</small>'},
+  rules:{title:'Category rules',one:'rule',fields:r=>input('When note contains','match',r.match)+categoryField(state.ledger,'',r.category,'Use category'),
+  read:f=>({match:f.match.trim(),category:readCategory(f)}),detail:r=>esc(r.match)+' → '+esc(r.category)},
 };
 function planPage() {
   const projection = plan(state.ledger,today());
-  return heading('Plan','Track what is due and reserve money for what matters.')+
-    Object.entries(planning).map(([key,config])=>panel(config.title,
-      list((key==='budgets'?projection.budgets:state.ledger[key]).map(r=>row(config.detail(r),
-        (key==='bills'?button('Record payment','pay',r.id):'')+button('Edit','plan-edit',key+'/'+r.id)+button('Delete','remove',key+'/'+r.id))),
-      'None yet.')+button('Add '+config.one,'plan-edit',key))).join('');
+  return heading('Plan','')+
+    ['bills','budgets','goals','rules'].map(key=>{
+      const config = planning[key], records = key==='budgets'?projection.budgets:state.ledger[key];
+      return disclosure('plan-'+key,config.title,list(records.map(r=>row(config.detail(r),
+        (key==='bills'?button('Record payment','pay',r.id):'')+button('Edit','plan-edit',key+'/'+r.id)+button('Delete','remove',key+'/'+r.id))), '')+
+        button('Add '+config.one,'plan-edit',key));
+    }).join('')+
+    (state.ledger.entries.length?disclosure('spending','Spending by category',spending(state.ledger.entries,today())):'');
 }
 function settings() {
-  return heading('Settings','Manage your data, backups and optional cloud access.')+
+  return heading('Settings','')+
+    '<a class="settings-link" href="#accounts">Accounts <span aria-hidden="true">›</span></a>'+
     panel('Appearance','<div class="fields">'+choose('Theme','theme',[['system','System'],['light','Light'],['dark','Dark']],document.documentElement.dataset.theme ?? 'system')+'</div>')+
-    panel('Data on this device','<p>Download a private JSON backup before clearing browser data or moving devices.</p><div class="actions">'+
-      button('Download backup','backup')+button('Restore backup','restore')+button('Import SpendSense CSV','csv')+button('Export transactions CSV','export-csv')+'</div>')+
-    panel('Receipt archive',list(Object.keys(state.receipts).map(id=>{
+    '<div id="cloud"></div>'+
+    disclosure('settings-data','Backups and files','<div class="actions">'+button('Download backup','backup')+button('Restore backup','restore')+
+      button('Import CSV','csv')+button('Export transactions CSV','export-csv')+'</div>')+
+    disclosure('settings-receipts','Receipts',list(Object.keys(state.receipts).map(id=>{
       const entry = state.ledger.entries.find(item=>item.id===id);
       return row(esc(entry?.note || entry?.category || 'Receipt from an earlier transaction'),button('View','receipt-view',id)+button('Remove','receipt-remove',id));
     }), 'No receipts stored on this device.'))+
-    panel('Install on your phone','<p>On Android, open the browser menu and choose Install or Add to Home screen. On iPhone, open Safari, tap Share, and choose Add to Home Screen.</p>')+
-    '<div id="cloud"></div>';
+    disclosure('settings-install','Install Keepaside','<p>On Android, choose Install or Add to Home screen in the browser menu. On iPhone, use Safari’s Share menu and choose Add to Home Screen.</p>');
 }
 function render() {
   const current = route(), changed = renderedRoute!==current;
-  const openCategories = changed ? [] : [...main.querySelectorAll('.chart details')].map(item=>item.open);
-  const previous = document.activeElement;
-  const focusedDetails = [...main.querySelectorAll('.chart summary')].indexOf(previous);
-  const chartBefore = renderedChart;
+
   renderedRoute = current;
   for (const link of document.querySelectorAll('nav a')) {
-    if (link.hash === '#'+current) link.setAttribute('aria-current','page');
+    if (link.hash === '#'+(current==='accounts'?'settings':current)) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   }
   const connection = document.querySelector('#connection');
-  connection.textContent = navigator.onLine ? 'Online' : 'Offline';
+  connection.textContent = navigator.onLine ? '' : 'Offline';
   connection.toggleAttribute('data-offline',!navigator.onLine);
   main.classList.toggle('route-enter',changed);
-  main.innerHTML = {overview,ledger:ledgerPage,plan:planPage,settings,circles:()=>heading('Circles','Share expenses and confirm settlements.')+'<div id="cloud"></div>'}[current]();
-  const chart = main.querySelector('.chart');
-  renderedChart = chart?.innerHTML;
-  if (chart) {
-    chart.classList.toggle('chart-enter',renderedChart!==chartBefore);
-    if (renderedChart===chartBefore) {
-      chart.querySelectorAll('details').forEach((item,index)=>{item.open = openCategories[index] ?? false;});
-      if (focusedDetails>=0) chart.querySelectorAll('summary')[focusedDetails]?.focus({preventScroll:true});
-    }
-  }
+  main.innerHTML = {overview,ledger:ledgerPage,plan:planPage,accounts:accountsPage,settings,circles:()=>heading('Circles','')+'<div id="cloud"></div>'}[current]();
   main.setAttribute('aria-busy','false');
   if (current==='settings') {
     main.querySelector('[name=theme]').onchange = event=>{
@@ -262,8 +329,13 @@ function render() {
     };
   }
   if (current==='ledger') {
-    main.querySelector('[name=search]').oninput = event => {filter=event.target.value; main.querySelector('#results').innerHTML=ledgerRows();};
-    main.querySelector('[name=categoryFilter]').onchange = event => {categoryFilter=event.target.value; main.querySelector('#results').innerHTML=ledgerRows();};
+    const search = main.querySelector('[name=search]');
+    if (search) search.oninput = event => {filter=event.target.value; main.querySelector('#results').innerHTML=ledgerRows();};
+    const category = main.querySelector('[name=categoryFilter]');
+    if (category) category.onchange = event => {categoryFilter=event.target.value; main.querySelector('#results').innerHTML=ledgerRows();};
+    const kind = main.querySelector('[name=kindFilter]'), month = main.querySelector('[name=monthFilter]');
+    if (kind) kind.onchange = event=>{kindFilter=event.target.value; main.querySelector('#results').innerHTML=ledgerRows();};
+    if (month) month.onchange = event=>{monthFilter=event.target.value; main.querySelector('#results').innerHTML=ledgerRows();};
     main.querySelector('#results').onchange = event => {
       const id = event.target.dataset.select;
       if (id) event.target.checked?selected.add(id):selected.delete(id);
@@ -272,10 +344,16 @@ function render() {
   const cloud = document.querySelector('#cloud');
   if (cloud) {
     cloud.innerHTML = '<div class="skeleton skeleton-tile" aria-hidden="true"></div>';
-    renderCloud({cloud,route:current,getState:()=>state,update,form,button,panel,list,row,esc,input,choose,price,flash});
+    renderCloud({cloud,route:current,getState:()=>state,update,form,button,panel,list,row,esc,input,choose,price,flash,categoryField,bindCategory,readCategory,
+      sharedExpense,clearShare:()=>{sharedExpense=undefined;}});
   }
 }
 const actions = {
+  'select-mode'() { selecting = !selecting; selected.clear(); render(); main.querySelector('[data-action="select-mode"]')?.focus(); },
+  share(id) {
+    sharedExpense = state.ledger.entries.find(entry=>entry.id===id);
+    location.hash = 'circles';
+  },
   account:addAccount, entry:addEntry, template:id=>addEntry(id,true),
   reconcile(id) {
     const account = state.ledger.accounts.find(a=>a.id===id);
@@ -337,7 +415,7 @@ const actions = {
   'plan-edit'(value) {
     const [key,id] = value.split('/'), config = planning[key], item = state.ledger[key].find(r=>r.id===id) ?? {};
     form((id?'Edit ':'Add ')+config.one,'<div class="fields">'+config.fields(item)+'</div>',
-      f=>commit(l=>upsert(l,key,{id:id ?? uid(),...config.read(f,item)})));
+      f=>commit(l=>upsert(l,key,{id:id ?? uid(),...config.read(f,item)})),'Save',bindCategory);
   },
   pay(id) {
     if (!accounts().length) {addAccount(); return;}
@@ -350,13 +428,13 @@ const actions = {
   },
   bulk() {
     if (!selected.size) {flash('Select at least one transaction.'); return;}
-    form('Edit '+selected.size+' selected','<div class="fields">'+input('New category','category','','text',false)+
+    form('Edit '+selected.size+' selected','<div class="fields">'+categoryField(state.ledger,'','','New category','Leave as is')+
       input('Replace tags','tags','','text',false,160)+choose('Statement status','cleared',[['keep','Leave as is'],['yes','Mark cleared'],['no','Mark uncleared']])+
       choose('Action','action',[['edit','Update selected'],['delete','Delete selected']])+'</div>',async f=>{
       await commit(l=>{
         if(f.action==='delete') l.entries=l.entries.filter(e=>!selected.has(e.id));
         else for (const e of l.entries.filter(e=>selected.has(e.id))) {
-          if(f.category.trim() && e.kind!=='transfer') e.category=f.category.trim();
+          if(readCategory(f) && e.kind!=='transfer') e.category=readCategory(f);
           if(f.tags.trim()) e.tags=f.tags.trim();
           if(f.cleared!=='keep') {
             e.cleared=f.cleared==='yes';
@@ -365,7 +443,7 @@ const actions = {
         }
       },false);
       selected.clear(); render();
-    },'Apply');
+    },'Apply',bindCategory);
   },
   csv() {
     if (!accounts().length) { addAccount(); return; }
@@ -416,6 +494,10 @@ const actions = {
     },'Preview',el=>{el.onchange=()=>{preview=null;el.querySelector('#backup-preview').textContent='';el.querySelector('button[type=submit]').textContent='Preview';};});
   },
 };
+main.addEventListener('toggle', event=>{
+  const group = event.target.dataset?.group;
+  if (group) event.target.open ? openGroups.add(group) : openGroups.delete(group);
+},true);
 main.addEventListener('click', event=>{
   const target = event.target.closest('[data-action]');
   if (!target || !actions[target.dataset.action]) return;
@@ -426,7 +508,10 @@ document.querySelector('.skip').addEventListener('click',event=>{event.preventDe
 try {
   state = await load();
   render();
-  addEventListener('hashchange',()=>{render(); main.focus({preventScroll:true}); scrollTo(0,0);});
+  addEventListener('hashchange',()=>{
+    if (route()!=='circles') sharedExpense=undefined;
+    render(); main.focus({preventScroll:true}); window.scrollTo(0,0);
+  });
   addEventListener('online',render);
   addEventListener('offline',render);
   channel?.addEventListener('message',async ()=>{if (!revisionBusy) {state=await load();render();}});

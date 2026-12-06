@@ -3,28 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#102a23">
-<meta name="description" content="Your money. Made simple. Track your personal and household finances, online or offline.">
+<meta name="theme-color" content="#204638">
+<meta name="description" content="Track your income, expenses and shared costs.">
 <link rel="manifest" href="./manifest.webmanifest">
-<link rel="icon" href="./icon-192.png">
+<link rel="icon" href="./mark.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <link rel="stylesheet" href="./styles.css">
-<title>Keepaside — Your money. Made simple.</title>
+<title>Keepaside</title>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <div class="layout">
 <header class="rail"><a class="brand" href="#overview"><span class="mark" aria-hidden="true"></span><span>Keepaside</span></a>
 <nav aria-label="Main navigation">
-<a href="#overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10h17M10 10v10.5"/></svg>Overview</a>
-<a href="#ledger"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="M8 8h8m-8 4h8m-8 4h5"/></svg>Ledger</a>
+<a href="#overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10h17M10 10v10.5"/></svg>Personal</a>
+<a href="#ledger"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="M8 8h8m-8 4h8m-8 4h5"/></svg>History</a>
 <a href="#plan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/></svg>Plan</a>
 <a href="#circles"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5"/></svg>Circles</a>
 <a href="#settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 7h7m4 0h5M4 17h3m4 0h9"/><circle cx="13" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Settings</a>
 </nav><span id="connection" class="connection"></span></header>
 <main id="main" tabindex="-1" aria-busy="true">
-  <div aria-hidden="true"><div class="skeleton skeleton-title"></div><div class="skeleton skeleton-hero"></div>
-  <div class="grid"><div class="skeleton skeleton-tile"></div><div class="skeleton skeleton-tile"></div><div class="skeleton skeleton-tile"></div><div class="skeleton skeleton-tile"></div></div></div>
+  <div class="skeleton skeleton-hero" aria-hidden="true"></div>
 </main>
 </div>
 <div id="notice" role="status" aria-live="polite"></div>

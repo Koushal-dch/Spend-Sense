@@ -293,9 +293,7 @@ class Desktop:
 
         def change(data):
             existing = next((t for t in data["transactions"] if t["id"] == key), None)
-            cats = L.EXPENSE_CATS if kind == "expense" else L.INCOME_CATS
-            legacy_category = existing and existing["type"] == kind and existing["category"] == category
-            if kind not in ("income", "expense") or (category not in cats and not legacy_category):
+            if kind not in ("income", "expense") or not L.valid_category(category):
                 raise ValueError("Choose a valid type and category.")
             before = L.category_budget_level(data, category, when) if kind == "expense" else 0
             if key is None:

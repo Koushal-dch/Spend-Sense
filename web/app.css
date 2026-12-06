@@ -82,9 +82,7 @@ h3 { font-size: 1rem; }
   position: sticky; top: 0;
 }
 .brand { display: flex; gap: 11px; align-items: center; font-size: 1.2rem; font-weight: 730; letter-spacing: -.035em; }
-.brand-mark { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 13px;
-  color: white; background: linear-gradient(155deg,#285b46,#153b2d); font-size: 1.14rem;
-  box-shadow: 0 5px 13px var(--shade), inset 0 1px 1px #ffffff50; }
+.brand-mark { width: 40px; height: 40px; flex: none; background: url('/icon.ico') center / contain no-repeat; }
 .rail .brand { margin: 0 8px 28px; }
 .space-choice { display: flex; gap: 3px; padding: 4px; background: var(--soft); border: 1px solid var(--line); border-radius: 13px; box-shadow: inset 0 1px 4px var(--shade); }
 .space-choice button { color: var(--muted); width: 50%; border: 0; min-height: 36px; border-radius: 9px; background: transparent; font-size: .86rem; font-weight: 650; transition: color 160ms,background 160ms,transform 120ms var(--ease); }
@@ -338,3 +336,9 @@ dialog::backdrop { background: #10292199; backdrop-filter: blur(3px); }
     padding: .65rem 0 max(.65rem,env(safe-area-inset-bottom)); }
 }
 
+
+.personal-summary { max-width: 760px; padding: clamp(22px,4vw,40px); }
+.personal-summary::before, .personal-summary::after { display: none; }
+.personal-totals { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; border-top: 1px solid #ffffff4a; margin: 24px 0 0; padding-top: 16px; }
+.personal-totals dt { color: #eef6e8; }
+.personal-totals dd { margin: 4px 0 0; font-size: clamp(1.15rem,3vw,1.8rem); font-weight: 650; color: #e8efcf; overflow-wrap: anywhere; }

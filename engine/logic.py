@@ -241,6 +241,10 @@ def add_member(circle, member_id, name):
 # ----------------------------------------------------------------------------
 # CIRCLE: entries (expenses and contributions)
 # ----------------------------------------------------------------------------
+def valid_category(value):
+    return isinstance(value, str) and 0 < len(value.strip()) <= 80 and bool(value.strip())
+
+
 def add_circle_txn(circle, kind, member_id, amount, category, note, d):
     """kind is 'expense' or 'contribution'. Every entry records WHO added it."""
     if kind not in ("expense", "contribution"):
@@ -250,7 +254,7 @@ def add_circle_txn(circle, kind, member_id, amount, category, note, d):
         raise CircleError("Amount must be greater than 0.")
     if kind == "contribution":
         category = CONTRIBUTION
-    elif category not in EXPENSE_CATS:
+    elif not valid_category(category):
         raise CircleError("Please choose a category.")
     txn = {"id": circle["next_id"], "kind": kind, "member": member_id,
            "amount": round(amount, 2), "category": category,
@@ -774,7 +778,7 @@ def edit_circle_txn(circle, tx_id, actor, amount, category, note, day,
         raise CircleError("That expense no longer exists.")
     if target["member"] != actor and not is_organizer(circle, actor):
         raise CircleError("You can only edit your own expenses.")
-    if not 0 < to_paise(amount) or category not in EXPENSE_CATS:
+    if not 0 < to_paise(amount) or not valid_category(category):
         raise ValueError("Enter an amount and choose an expense category.")
     shares = validate_split(circle, amount, target["member"], mode, participants)
     if mode is None and participants is None:
