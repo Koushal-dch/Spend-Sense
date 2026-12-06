@@ -1,9 +1,9 @@
 
-const cacheName = 'rupeeweave-shell-1';
-const shell = ['./','./index.html','./app.mjs','./ledger.mjs','./store.mjs','./sync.mjs','./styles.css','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
+const cacheName = 'keepaside-shell-1';
+const shell = ['./','./index.html','./app.mjs','./ledger.mjs','./store.mjs','./sync.mjs','./receipts.mjs','./styles.css','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 self.addEventListener('install', event => event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell))));
 self.addEventListener('activate', event => event.waitUntil((async () => {
-  await Promise.all((await caches.keys()).filter(key => key.startsWith('rupeeweave-shell-') && key !== cacheName).map(key => caches.delete(key)));
+  await Promise.all((await caches.keys()).filter(key => (key.startsWith('keepaside-shell-') || key.startsWith('rupeeweave-shell-')) && key !== cacheName).map(key => caches.delete(key)));
   await self.clients.claim();
 })()));
 self.addEventListener('fetch', event => {

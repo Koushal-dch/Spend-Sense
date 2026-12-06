@@ -1,16 +1,18 @@
-# SpendSense for Windows
+# Keepaside for Windows
 
-SpendSense is a portable, offline desktop application for personal finances and shared household expenses. This release uses a redesigned HTML, CSS and JavaScript interface in a Microsoft Edge app window and keeps the SpendSense finance engine and JSON data format.
+**Your money. Made simple.**
+
+Keepaside is a portable, offline desktop application for personal finances and shared household expenses. This release uses a redesigned HTML, CSS and JavaScript interface in a Microsoft Edge app window and keeps the SpendSense finance engine and JSON data format.
 
 ## Open the app
 
 1. Extract the entire Windows x64 ZIP into a writable folder such as Documents.
-2. Open the extracted **SpendSense** folder and double-click **SpendSense.exe**.
-3. Create a profile, or select **Import V3 data** before adding a new profile. Choose `settings.json` in the old installation's `data` folder and confirm the preview. Existing PINs, personal transactions, Circle data, and schedules migrate with the recognized files.
+2. Open the extracted **Keepaside** folder and double-click **Keepaside.exe**.
+3. Create a profile, or select **Import SpendSense data** before adding a new profile. Choose `settings.json` in the old installation's `data` folder and confirm the preview. Existing PINs, personal transactions, Circle data, and schedules migrate with the recognized files.
 
 The ZIP includes the application runtime. You need an x64 Windows installation with Microsoft Edge or Chrome. No Python installation, Node installation, account, or internet connection is needed. The app uses a dedicated browser window without a normal browsing toolbar. A downloaded unsigned executable can trigger Windows publisher prompts.
 
-SpendSense creates a `data` folder beside the executable on first use. Keep the extracted folder together. For a move to a different PC, export a backup first or copy the whole data folder when the app is closed.
+Keepaside creates a `data` folder beside the executable on first use. Keep the extracted folder together. For a move to a different PC, export a backup first or copy the whole data folder when the app is closed.
 
 ## What you can do
 
@@ -29,7 +31,7 @@ Use the sidebar to switch Personal and Circle. **Ctrl+N** opens the Add form for
 - Share only the `circle_*.json` file using a shared folder. A Circle contains Circle data. **Also add to Circle** on a new personal expense is the only bridge and deliberately copies amount, category, note and date with member attribution. Its checkbox starts clear.
 - Personal profiles keep their PIN material and data locally. PINs are salted and hashed and enter a 30-second cooldown after five wrong attempts. A PIN is a convenience lock. Files and ZIP backups are plain local data that someone with filesystem access can read.
 - The app keeps up to two validated prior versions of each changed JSON. A restore previews what it will replace and confirms before writing. Other protected profiles may need to verify their PIN. A copied backup contains private data and belongs in a private location.
-- Multiple cooperating SpendSense processes serialize writes to the same physical file. Independently synchronized file copies can still conflict. Own-file and organizer permissions are enforced by the app.
+- Multiple cooperating desktop processes serialize writes to the same physical file. Independently synchronized file copies can still conflict. Own-file and organizer permissions are enforced by the app.
 
 ## Source and development
 

@@ -1,10 +1,12 @@
 
-import {amount,balance,categoryFor,importPreview,money,payBill,plan,today,uid,validateLedger} from './ledger.mjs';
+import {amount,balance,categoryFor,importPreview,isCleared,money,movement,payBill,plan,today,uid,validateLedger} from './ledger.mjs';
 import {load,save} from './store.mjs';
 import {renderCloud} from './sync.mjs';
+import {checkReceipts,downloadFile,prepareReceipt,privateBackup,readBackup} from './receipts.mjs';
 
 const main = document.querySelector('main'), editor = document.querySelector('#editor'), notice = document.querySelector('#notice');
 const routes = ['overview','ledger','plan','circles','settings'];
+editor.addEventListener('close',()=>{if (!editor.open) editor.replaceChildren();});
 let state, filter = '', categoryFilter = '', selected = new Set(), timer, revisionBusy = false;
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel('rupeeweave-updates') : null;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -16,7 +18,7 @@ const panel = (title,content) => '<section class="panel"><h2>'+title+'</h2>'+con
 const list = (items,empty) => items.length ? '<ul class="items">'+items.map(item=>'<li>'+item+'</li>').join('')+'</ul>' : '<p class="muted">'+empty+'</p>';
 const input = (label,key,value='',type='text',required=true,max=80) => '<label>'+label+'<input name="'+key+'" type="'+type+'" value="'+esc(value)+'" '+(required?'required ':'')+'maxlength="'+max+'"></label>';
 const price = (label,key,value='',signed=false) => '<label>'+label+'<input name="'+key+'" inputmode="decimal" value="'+esc(value)+'" pattern="'+(signed?'-?':'')+'[0-9]{1,9}([.][0-9]{1,2})?" required></label>';
-const choose = (label,key,options,value='') => '<label>'+label+'<select name="'+key+'" required>'+options.map(([id,name])=>'<option value="'+esc(id)+'" '+(value===id?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select></label>';
+const choose = (label,key,options,value='') => '<label>'+label+'<select aria-label="'+esc(label)+'" name="'+key+'" required>'+options.map(([id,name])=>'<option value="'+esc(id)+'" '+(value===id?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select></label>';
 const check = (label,key,value) => '<label class="check"><input type="checkbox" name="'+key+'" '+(value?'checked':'')+'>'+label+'</label>';
 const asPrice = p => p == null ? '' : (p/100).toFixed(2);
 const accounts = () => state.ledger.accounts.map(a=>[a.id,a.name]);
@@ -77,37 +79,59 @@ function addEntry(id,template=false) {
     '<div data-destination>'+choose('To account','to',accounts(),item?.to)+'</div>'+
     price('Amount (₹)','amount',asPrice(item?.amount))+input('Date','date',item?.date ?? today(),'date')+
     input('Merchant or note','note',item?.note,'text',false,240)+input('Category','category',item?.category,'text',false)+
-    input('Tags','tags',item?.tags,'text',false,160)+check('Cleared on statement','cleared',item?.cleared)+
-    input('Save as template with name','template','','text',false)+'</div>', f=>commit(l=>{
-      const entry = {kind:f.kind,account:f.account,to:f.kind==='transfer'?f.to:'',amount:amount(f.amount),
-        note:f.note.trim(),category:f.kind==='transfer'?'Transfer':f.category.trim() || categoryFor(l,f.note) || 'Uncategorized',tags:f.tags.trim()};
-      upsert(l,'entries',{...entry,id:!template && item?item.id:uid(),date:f.date,cleared:f.cleared==='on'});
-      if (f.template.trim()) upsert(l,'templates',{...entry,id:uid(),name:f.template.trim()});
-    }),'Save transaction',el=>{
+    input('Tags','tags',item?.tags,'text',false,160)+check('Source account cleared','cleared',!template && item?.cleared)+
+    '<div data-destination-clear>'+check('Destination account cleared','clearedTo',!template && (item?.clearedTo ?? item?.cleared))+'</div>'+
+    input('Save as template with name','template','','text',false)+
+    '<label>Receipt image (optional)<input type="file" name="receipt" accept="image/jpeg,image/png,image/webp"></label></div>'+
+    '<p class="muted">Receipts stay on this device and are included in private backups.</p>',async f=>{
+      const id = !template && item ? item.id : uid();
+      const receipt = f.receipt.size ? await prepareReceipt(f.receipt) : null;
+      await update(next=>{
+        const l = next.ledger;
+        const entry = {kind:f.kind,account:f.account,to:f.kind==='transfer'?f.to:'',amount:amount(f.amount),
+          note:f.note.trim(),category:f.kind==='transfer'?'Transfer':f.category.trim() || categoryFor(l,f.note) || 'Uncategorized',tags:f.tags.trim()};
+        const clearing = f.kind === 'transfer' ? {clearedTo:f.clearedTo==='on'} : {};
+        upsert(l,'entries',{...entry,id,date:f.date,cleared:f.cleared==='on',...clearing});
+        if (f.template.trim()) upsert(l,'templates',{...entry,id:uid(),name:f.template.trim()});
+        if (receipt) {
+          next.receipts[id] = receipt;
+          checkReceipts(next.receipts);
+        }
+      });
+    },'Save transaction',el=>{
       const destination = el.querySelector('[data-destination]');
-      const toggle = () => { destination.hidden = el.elements.kind.value !== 'transfer'; el.elements.to.disabled = destination.hidden; };
+      const destinationClear = el.querySelector('[data-destination-clear]');
+      const toggle = () => {
+        const transferring = el.elements.kind.value === 'transfer';
+        destination.hidden = destinationClear.hidden = !transferring;
+        el.elements.to.disabled = el.elements.clearedTo.disabled = !transferring;
+      };
       el.elements.kind.onchange = toggle;
       toggle();
     });
 }
 const sorts = (a,b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id);
-const entryLabel = e => '<strong>'+esc(e.note || e.category)+'</strong><br><small>'+esc([e.date,accountName(e.account),e.kind==='transfer'?'→ '+accountName(e.to):e.category,e.tags,e.cleared?'Cleared':''].filter(Boolean).join(' · '))+'</small>';
+const entryLabel = e => '<strong>'+esc(e.note || e.category)+'</strong><br><small>'+esc([e.date,accountName(e.account),e.kind==='transfer'?'→ '+accountName(e.to):e.category,e.tags,e.kind==='transfer'?(e.cleared && isCleared(e,e.to)?'Both cleared':''):(e.cleared?'Cleared':'')].filter(Boolean).join(' · '))+'</small>';
 const entryAmount = e => '<strong>'+({expense:'−',income:'+',transfer:''}[e.kind])+money(e.amount)+'</strong>';
 function overview() {
   const ledger = state.ledger, forecast = plan(ledger,today());
-  return heading('Overview','Your balances, commitments and recent activity.',button('New transaction','entry','',true))+
+  const dueSoon = new Date();
+  dueSoon.setDate(dueSoon.getDate()+7);
+  const upcoming = ledger.bills.filter(b=>b.due<=today(dueSoon)).toSorted((a,b)=>a.due.localeCompare(b.due));
+  return heading('Overview','Your money. Made simple.',button('New transaction','entry','',true))+
     '<section class="panel hero"><h2>Safe to spend</h2><strong>'+money(forecast.safe)+'</strong><p class="muted">Cash less card debt, bills due by month end and goal reservations.</p></section>'+
     '<div class="grid">'+[['Cash and bank',forecast.cash],['Card debt',forecast.debt],['Bills due',forecast.due],['Month-end cash',forecast.forecast]]
       .map(([label,value])=>panel(label,'<strong class="stat">'+money(value)+'</strong>')).join('')+'</div>'+
     panel('Accounts',list(ledger.accounts.map(a=>row('<strong>'+esc(a.name)+'</strong><br><small>'+esc(a.kind)+' · '+money(balance(ledger,a,today(),true))+' cleared</small>',
       '<strong>'+money(balance(ledger,a,today()))+'</strong>'+button('Edit','account',a.id)+button('Reconcile','reconcile',a.id))), 'Add a bank, cash or card account to start.')+button('Add account','account'))+
-    panel('Recent activity',list(ledger.entries.toSorted(sorts).slice(0,6).map(e=>row(entryLabel(e),entryAmount(e)+button('Edit','entry',e.id))), 'Your transactions will appear here.'));
+    (upcoming.length?panel('Upcoming payments',list(upcoming.map(b=>row('<strong>'+esc(b.name)+'</strong><br><small>'+esc(b.due)+(b.due<today()?' · Overdue':'')+'</small>',money(b.amount)+button('Record payment','pay',b.id))),'')):'')+
+    panel('Recent activity',list(ledger.entries.toSorted(sorts).slice(0,6).map(e=>row(entryLabel(e),entryAmount(e)+button('Edit','entry',e.id)+(state.receipts[e.id]?button('Receipt','receipt-view',e.id):''))), 'Your transactions will appear here.'));
 }
 function ledgerRows() {
   const entries = state.ledger.entries.filter(e=>[e.note,e.category,e.tags,accountName(e.account)].some(v=>v.toLowerCase().includes(filter.toLowerCase()))
     && (!categoryFilter || e.category===categoryFilter));
   return list(entries.toSorted(sorts).map(e=>row('<label class="check"><input type="checkbox" data-select="'+e.id+'" '+(selected.has(e.id)?'checked':'')+' aria-label="Select '+esc(e.note||e.category)+'"><span>'+entryLabel(e)+'</span></label>',
-    entryAmount(e)+button('Edit','entry',e.id))), 'No transactions match.');
+    entryAmount(e)+button('Edit','entry',e.id)+(state.receipts[e.id]?button('Receipt','receipt-view',e.id):''))), 'No transactions match.');
 }
 function ledgerPage() {
   return heading('Ledger','Enter, find and review transactions.',button('New transaction','entry','',true))+
@@ -143,6 +167,10 @@ function settings() {
   return heading('Settings','Manage your data, backups and optional cloud access.')+
     panel('Data on this device','<p>Download a private JSON backup before clearing browser data or moving devices.</p><div class="actions">'+
       button('Download backup','backup')+button('Restore backup','restore')+button('Import SpendSense CSV','csv')+button('Export transactions CSV','export-csv')+'</div>')+
+    panel('Receipt archive',list(Object.keys(state.receipts).map(id=>{
+      const entry = state.ledger.entries.find(item=>item.id===id);
+      return row(esc(entry?.note || entry?.category || 'Receipt from an earlier transaction'),button('View','receipt-view',id)+button('Remove','receipt-remove',id));
+    }), 'No receipts stored on this device.'))+
     panel('Install on your phone','<p>On Android, open the browser menu and choose Install or Add to Home screen. On iPhone, open Safari, tap Share, and choose Add to Home Screen.</p>')+
     '<div id="cloud"></div>';
 }
@@ -168,12 +196,59 @@ const actions = {
   account:addAccount, entry:addEntry, template:id=>addEntry(id,true),
   reconcile(id) {
     const account = state.ledger.accounts.find(a=>a.id===id);
-    form('Reconcile '+esc(account.name),'<p>Mark transactions cleared from the ledger. Compare the cleared balance through the date with your statement.</p><div class="fields">'+
-      input('Statement date','date',today(),'date')+price('Statement closing balance (₹)','closing','',true)+'</div><p id="reconcile-result" role="status"></p>',(f,el)=>{
-      const delta=amount(f.closing,true)-balance(state.ledger,account,f.date,true);
-      el.querySelector('#reconcile-result').textContent = delta===0?'The cleared balance matches.':money(delta)+' difference (statement minus cleared balance).';
-      return false;
-    },'Compare balances');
+    form('Reconcile '+esc(account.name),'<div class="fields">'+
+      input('Statement date','date',today(),'date')+price('Statement closing balance (₹)','closing','',true)+
+      '</div><p id="reconcile-result" role="status"></p><fieldset><legend>Uncleared entries</legend><div data-matches></div></fieldset>',(f,el)=>{
+      const ids = new Set(new FormData(el).getAll('match'));
+      return commit(ledger=>{
+        for (const entry of ledger.entries) {
+          if (!ids.has(entry.id) || entry.date > f.date || !movement(entry,id)) continue;
+          if (entry.kind === 'transfer' && entry.to === id) entry.clearedTo = true;
+          else {
+            if (entry.kind === 'transfer') entry.clearedTo = isCleared(entry,entry.to);
+            entry.cleared = true;
+          }
+        }
+      });
+    },'Mark selected cleared',el=>{
+      const matches = el.querySelector('[data-matches]');
+      const summary = el.querySelector('#reconcile-result');
+      const showDifference = ()=>{
+        const ledger = state.ledger, date = el.elements.date.value;
+        const selected = new Set(new FormData(el).getAll('match'));
+        const checked = ledger.entries.filter(e=>selected.has(e.id)).reduce((sum,e)=>sum+movement(e,id),0);
+        const subtotal = balance(ledger,account,date,true) + checked;
+        let text = 'Cleared balance ' + money(subtotal);
+        if (el.elements.closing.value && el.elements.closing.validity.valid) {
+          const delta = amount(el.elements.closing.value,true) - subtotal;
+          text += delta === 0 ? ' · Matches statement' : ' · Difference ' + money(delta);
+        }
+        summary.textContent = text;
+      };
+      const showMatches = ()=>{
+        const entries = state.ledger.entries.filter(e=>e.date<=el.elements.date.value && movement(e,id) && !isCleared(e,id)).toSorted(sorts);
+        matches.innerHTML = list(entries.slice(0,100).map(entry=>'<label class="check"><input name="match" type="checkbox" value="'+entry.id+'">'+
+          esc(entry.date+' · '+(entry.note || entry.category)+' · '+money(movement(entry,id)))+'</label>'),'No uncleared entries by this date.');
+        if (entries.length > 100) matches.insertAdjacentHTML('beforeend','<p class="muted">Showing the most recent 100 uncleared entries.</p>');
+        showDifference();
+      };
+      el.elements.date.onchange = showMatches;
+      el.elements.closing.oninput = showDifference;
+      matches.onchange = showDifference;
+      showMatches();
+    });
+  },
+  'receipt-view'(id) {
+    const data = state.receipts[id];
+    if (!data) throw Error('Receipt unavailable.');
+    editor.innerHTML = '<h2 id="form-title">Receipt</h2><img class="receipt-image" alt="Saved receipt" src="'+esc(data)+'">'+
+      '<div class="actions"><a class="button" href="'+esc(data)+'" download="keepaside-receipt.jpg">Download image</a><button type="button" data-close>Close</button></div>';
+    editor.querySelector('[data-close]').onclick = ()=>editor.close();
+    editor.showModal();
+  },
+  'receipt-remove'(id) {
+    form('Remove receipt','<p>Remove this image from the device. The transaction remains in your ledger.</p>',
+      ()=>update(next=>{delete next.receipts[id];}),'Remove receipt');
   },
   'plan-edit'(value) {
     const [key,id] = value.split('/'), config = planning[key], item = state.ledger[key].find(r=>r.id===id) ?? {};
@@ -199,7 +274,10 @@ const actions = {
         else for (const e of l.entries.filter(e=>selected.has(e.id))) {
           if(f.category.trim() && e.kind!=='transfer') e.category=f.category.trim();
           if(f.tags.trim()) e.tags=f.tags.trim();
-          if(f.cleared!=='keep') e.cleared=f.cleared==='yes';
+          if(f.cleared!=='keep') {
+            e.cleared=f.cleared==='yes';
+            if (e.kind==='transfer') e.clearedTo=e.cleared;
+          }
         }
       },false);
       selected.clear(); render();
@@ -230,28 +308,26 @@ const actions = {
       const clean = /^[\s]*[-+=@]/.test(value) ? "'" + value : value;
       return '"' + clean.replace(/"/g,'""') + '"';
     };
-    const lines = ['Date,Type,Amount,Category,Note,Account,To Account,Tags,Cleared',...state.ledger.entries.toSorted(sorts).map(e=>
-      [e.date,e.kind,asPrice(e.amount),text(e.category),text(e.note),text(accountName(e.account)),text(accountName(e.to)),text(e.tags),e.cleared?'Yes':'No'].join(','))];
+    const lines = ['Date,Type,Amount,Category,Note,Account,To Account,Tags,Cleared,Destination Cleared',...state.ledger.entries.toSorted(sorts).map(e=>
+      [e.date,e.kind,asPrice(e.amount),text(e.category),text(e.note),text(accountName(e.account)),text(accountName(e.to)),text(e.tags),e.cleared?'Yes':'No',e.kind==='transfer'?(isCleared(e,e.to)?'Yes':'No'):''].join(','))];
     const url = URL.createObjectURL(new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
-    const link=document.createElement('a'); link.href=url; link.download='rupeeweave-transactions-'+today()+'.csv'; link.click();
+    const link=document.createElement('a'); link.href=url; link.download='keepaside-transactions-'+today()+'.csv'; link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   },
   backup() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(state.ledger,null,2)],{type:'application/json'}));
-    const link=document.createElement('a'); link.href=url; link.download='rupeeweave-'+today()+'.json'; link.click();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    downloadFile(JSON.stringify(privateBackup(state),null,2),'application/json','keepaside-'+today()+'.json');
   },
   restore() {
     let preview;
-    form('Restore a RupeeWeave backup','<p>Download a backup of the current ledger first. Restoring replaces the ledger on this device.</p><label>JSON backup<input type="file" name="backup" accept=".json,application/json" required></label><p id="backup-preview"></p>',async (f,el)=>{
+    form('Restore a Keepaside backup','<p>Download a backup first. Restoring replaces this device’s ledger and receipt archive.</p><label>JSON backup<input type="file" name="backup" accept=".json,application/json" required></label><p id="backup-preview"></p>',async (f,el)=>{
       if (!preview) {
-        if (f.backup.size>12_000_000) throw Error('Choose a backup smaller than 12 MB.');
-        preview=validateLedger(JSON.parse(await f.backup.text()));
-        el.querySelector('#backup-preview').textContent=preview.accounts.length+' accounts and '+preview.entries.length+' transactions are ready to restore.';
+        if (f.backup.size>24_000_000) throw Error('Choose a backup smaller than 24 MB.');
+        preview=readBackup(JSON.parse(await f.backup.text()));
+        el.querySelector('#backup-preview').textContent=preview.ledger.accounts.length+' accounts, '+preview.ledger.entries.length+' transactions and '+Object.keys(preview.receipts).length+' receipts are ready to restore.';
         el.querySelector('button[type=submit]').textContent='Replace ledger';
         return false;
       }
-      await update(next=>{next.ledger=preview;});
+      await update(next=>{next.ledger=preview.ledger;next.receipts=preview.receipts;});
       flash('Backup restored.');
     },'Preview',el=>{el.onchange=()=>{preview=null;el.querySelector('#backup-preview').textContent='';el.querySelector('button[type=submit]').textContent='Preview';};});
   },

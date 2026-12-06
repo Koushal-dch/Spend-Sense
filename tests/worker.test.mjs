@@ -7,7 +7,7 @@ import {handle} from '../cloud/worker.mjs';
 import {newLedger,uid} from '../pwa/ledger.mjs';
 function environment() {
   const db=new DatabaseSync(':memory:');
-  db.exec(readFileSync(new URL('../cloud/migrations/0001.sql',import.meta.url),'utf8'));
+  for (const version of ['0001','0002']) db.exec(readFileSync(new URL('../cloud/migrations/'+version+'.sql',import.meta.url),'utf8'));
   const prepare=(sql)=>({bind(...args){
     const stmt=db.prepare(sql);
     return {
@@ -46,7 +46,12 @@ function client(env) {
     id=data.id;
     return data;
   };
-  return {call,create};
+  const connect=async key=>{
+    const [status,data]=await call('session','POST',{key});
+    if (status===200) id=data.id;
+    return status;
+  };
+  return {call,create,connect};
 }
 test('private ledger isolation, stale revisions, exact retry, and revocable session',async()=>{
   const env=environment(), alice=client(env), bob=client(env);
@@ -57,6 +62,7 @@ test('private ledger isolation, stale revisions, exact retry, and revocable sess
   const upload={ledger,revision:0,operation:uid()};
   assert.deepEqual((await alice.call('ledger','PUT',upload)).slice(0,2),[200,{revision:1}]);
   assert.equal((await alice.call('ledger','PUT',upload))[0],200);
+  assert.equal((await alice.call('ledger','PUT',{...upload,ledger:newLedger()}))[0],409);
   assert.equal((await alice.call('ledger','PUT',{...upload,operation:uid()}))[0],409);
   assert.equal((await alice.call('ledger'))[1].operation,upload.operation);
   assert.equal((await bob.call('ledger'))[1].ledger,null);
@@ -95,6 +101,31 @@ test('Circle invitations are recipient-bound and payment confirmation belongs to
   assert.equal(view.activity.length,2);
   assert.equal(view.activity.find(e=>e.id===payment.event).confirmed,1);
   assert.deepEqual(Object.values(view.activity.find(e=>e.kind==='expense').shares).sort(),[50,51]);
+  const unequal={event:uid(),amount:100,note:'Tickets',split:'exact',parts:{[alice.id]:25,[bob.id]:75}};
+  assert.equal((await a.call(path+'/expense','POST',unequal))[0],200);
+  assert.equal((await a.call(path+'/expense','POST',{...unequal,event:uid(),parts:{[bob.id]:99}}))[0],400);
+  assert.equal((await b.call(path+'/remove','POST',{member:alice.id}))[0],403);
+  assert.equal((await a.call(path+'/remove','POST',{member:bob.id}))[0],200);
+  assert.equal((await b.call(path))[0],404);
+  assert.equal((await b.call(path+'/expense','POST',expense))[0],404);
+  assert.equal((await b.call('circles'))[1].circles.length,0);
+  assert.equal((await a.call(path))[1].members.find(m=>m.id===bob.id).active,0);
+  const [,retryInvite]=await a.call(path+'/invite','POST',{recipient:bob.id});
+  assert.equal((await b.call('join','POST',{invite:retryInvite.invitation,display:'Bob'}))[0],200);
+  assert.equal((await b.call(path))[1].activity.length,3);
+});
+test('recovery-key rotation verifies possession and invalidates old keys and other sessions',async()=>{
+  const env=environment(), owner=client(env), second=client(env), outsider=client(env);
+  const user=await owner.create();
+  const replacement='be'.repeat(32);
+  assert.equal(await second.connect(user.recovery),200);
+  assert.equal((await owner.call('rotate-key','POST',{current:'af'.repeat(32),replacement}))[0],403);
+  assert.equal((await second.call('session'))[0],200);
+  assert.equal((await owner.call('rotate-key','POST',{current:user.recovery,replacement}))[0],200);
+  assert.equal((await owner.call('session'))[0],200);
+  assert.equal((await second.call('session'))[0],401);
+  assert.equal(await outsider.connect(user.recovery),401);
+  assert.equal(await second.connect(replacement),200);
 });
 test('limiter denies untrusted requests before touching persistence',async()=>{
   const env=environment();

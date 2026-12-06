@@ -58,10 +58,90 @@ test('two browser contexts recover from an offline sync conflict without silentl
     await heading(a,'Both ledgers changed').waitFor();
     const download=a.waitForEvent('download');
     await button(a,'Download device copy').click();
-    assert.equal((await download).suggestedFilename(),'rupeeweave-device.json');
+    assert.equal((await download).suggestedFilename(),'keepaside-device.json');
     await chooseCloud(a);
     await a.getByRole('link',{name:'Overview',exact:true}).click();
     await a.getByText('Remote account',{exact:true}).waitFor();
     assert.equal(await a.getByText('Offline account',{exact:true}).count(),0);
+  } finally {await browser.close();}
+});
+
+test('cloud Circle invitations, exact and percentage shares, payment, revocation, and key rotation',async()=>{
+  const browser=await chromium.launch({executablePath:process.env.RUPEEWEAVE_BROWSER || undefined});
+  const [a,b]=await Promise.all([browser.newPage(),browser.newPage()]);
+  const button=(page,name)=>page.getByRole('button',{name,exact:true});
+  const link=(page,name)=>page.getByRole('link',{name,exact:true});
+  const modal=page=>page.getByRole('dialog');
+  const field=(page,name)=>modal(page).getByLabel(name,{exact:true});
+  async function connect(page) {
+    await page.goto(url);
+    await link(page,'Settings').click();
+    await button(page,'Create cloud account').click();
+    await button(page,'Create account').click();
+    const key=await field(page,'Save this recovery key').inputValue();
+    assert.match(key,/^[a-f0-9]{64}$/);
+    await button(page,'Done').click();
+    const code=page.locator('#cloud code');
+    await code.waitFor();
+    return {key,id:await code.textContent()};
+  }
+  async function save(page,label='Save') {
+    await button(modal(page),label).click();
+    await modal(page).waitFor({state:'hidden'});
+  }
+  try {
+    const owner=await connect(a);
+    const member=await connect(b);
+    await link(a,'Circles').click();
+    await button(a,'Create Circle').click();
+    await field(a,'Circle name').fill('Fictional household');
+    await field(a,'Your display name').fill('Asha');
+    await save(a);
+    await button(a,'Open').click();
+    await button(a,'Invite member').click();
+    await field(a,'Recipient account code').fill(member.id);
+    await button(a,'Create invitation').click();
+    const code=await field(a,'Share this code with the recipient (expires in 48 hours)').inputValue();
+    await button(a,'Cancel').click();
+    await link(b,'Circles').click();
+    await button(b,'Join Circle').click();
+    await field(b,'Invitation code').fill(code);
+    await field(b,'Your display name').fill('Bina');
+    await save(b);
+    await button(b,'Open').click();
+    await button(a,'All Circles').click();
+    await button(a,'Open').click();
+    for (const [method,note,fraction] of [['exact','Test groceries',['2.50','7.50']],['percent','Test shared bill',['25','75']]]) {
+      await button(a,'Add expense').click();
+      await field(a,'Amount (₹)').fill('10');
+      await field(a,'Description').fill(note);
+      await field(a,'Split method').selectOption(method);
+      await modal(a).getByRole('textbox',{name:'Asha',exact:true}).fill(fraction[0]);
+      await modal(a).getByRole('textbox',{name:'Bina',exact:true}).fill(fraction[1]);
+      await save(a);
+      await a.getByText(note,{exact:true}).waitFor();
+    }
+    await b.reload();
+    await button(b,'Open').click();
+    const suggestion=b.getByText(/Bina pays Asha · ₹15.00/).locator('..').locator('..');
+    await button(suggestion,'Record payment').click();
+    await save(b);
+    await a.reload();
+    await button(a,'Open').click();
+    await button(a,'Confirm receipt').click();
+    await save(a,'Confirm receipt');
+    await a.getByText('Everyone is settled.').waitFor();
+    await button(a,'Remove').click();
+    await save(a,'Remove member');
+    await a.getByText('Former member',{exact:true}).waitFor();
+    await b.reload();
+    await b.getByText('Create a Circle or ask an organizer for an invite.').waitFor();
+    await link(a,'Settings').click();
+    await button(a,'Replace recovery key').click();
+    const replacement=await field(a,'Replacement recovery key').inputValue();
+    assert.notEqual(replacement,owner.key);
+    await field(a,'Current recovery key').fill(owner.key);
+    await save(a,'Replace key');
+    await a.getByText('Recovery key replaced. Other sessions signed out.').waitFor();
   } finally {await browser.close();}
 });

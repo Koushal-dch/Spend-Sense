@@ -164,7 +164,9 @@ class DesktopTests(unittest.TestCase):
                     response = client.getresponse()
                     self.assertEqual(response.status,200)
                     self.assertEqual(response.getheader("Cache-Control"),"no-store")
-                    self.assertIn("SpendSense",response.read().decode("utf-8"))
+                    page = response.read().decode("utf-8")
+                    self.assertIn("Keepaside", page)
+                    self.assertIn("Your money. Made simple.", page)
             finally:
                 server.shutdown()
                 worker.join(5)

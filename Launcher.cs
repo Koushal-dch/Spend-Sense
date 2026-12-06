@@ -31,8 +31,8 @@ internal static class Launcher
         string script = Path.Combine(folder, "desktop.py");
         if (!File.Exists(python) || !File.Exists(script))
         {
-            MessageBox.Show("Extract the complete SpendSense folder before opening the app.",
-                            "SpendSense", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("Extract the complete Keepaside folder before opening the app.",
+                            "Keepaside", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 1;
         }
         try
@@ -49,8 +49,8 @@ internal static class Launcher
         }
         catch (Exception)
         {
-            MessageBox.Show("Windows could not start SpendSense. Try extracting the release again.",
-                            "SpendSense", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("Windows could not start Keepaside. Try extracting the release again.",
+                            "Keepaside", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }
@@ -78,14 +78,14 @@ internal static class Launcher
                     Filter = "SpendSense backup (*.zip)|*.zip" };
                 break;
             case "save-backup":
-                dialog = new SaveFileDialog { Title = "Export SpendSense backup",
+                dialog = new SaveFileDialog { Title = "Export Keepaside backup",
                     Filter = "SpendSense backup (*.zip)|*.zip", DefaultExt = "zip",
-                    FileName = "SpendSense-backup.zip", OverwritePrompt = true };
+                    FileName = "Keepaside-backup.zip", OverwritePrompt = true };
                 break;
             case "save-report":
-                dialog = new SaveFileDialog { Title = "Export SpendSense report",
+                dialog = new SaveFileDialog { Title = "Export Keepaside report",
                     Filter = "CSV report (*.csv)|*.csv|Text report (*.txt)|*.txt",
-                    FileName = "SpendSense-report", OverwritePrompt = true };
+                    FileName = "Keepaside-report", OverwritePrompt = true };
                 break;
             default:
                 return 2;

@@ -1,7 +1,8 @@
 
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {amount,balance,importPreview,newLedger,nextMonth,payBill,plan,uid,validateLedger} from '../pwa/ledger.mjs';
+import {allocateSplit,amount,balance,importPreview,newLedger,nextMonth,payBill,plan,uid,validateLedger} from '../pwa/ledger.mjs';
+import {checkReceipts,readBackup,privateBackup} from '../pwa/receipts.mjs';
 function fixture() {
   const ledger=newLedger(), bank={id:uid(),name:'Bank',kind:'bank',opening:100000},card={id:uid(),name:'Card',kind:'card',opening:-20000};
   ledger.accounts.push(bank,card);
@@ -31,6 +32,31 @@ test('rollover and recurring dues preserve arithmetic across short months',()=>{
   assert.equal(bill.due,'2026-02-28');
   assert.equal(nextMonth(bill.due,bill.anchor),'2026-03-31');
   assert.equal(ledger.entries.at(-1).amount,2700);
+});
+test('credit card repayment can clear on different dates and legacy clearing stays readable',()=>{
+  const {ledger,bank,card,entry}=fixture();
+  const transfer=entry({kind:'transfer',to:card.id,amount:1050,cleared:true});
+  ledger.entries.push(transfer);
+  assert.equal(balance(ledger,card,'2026-02-15',true),-18950);
+  transfer.clearedTo=false;
+  assert.equal(balance(ledger,card,'2026-02-15',true),-20000);
+  assert.equal(balance(ledger,bank,'2026-02-15',true),98950);
+  assert.equal(validateLedger(ledger),ledger);
+});
+test('Circle allocations preserve paise across all split methods',()=>{
+  const {bank,card}=fixture();
+  assert.deepEqual(Object.values(allocateSplit(101,{[bank.id]:1,[card.id]:1},'equal')).sort(),[50,51]);
+  assert.deepEqual(Object.values(allocateSplit(101,{[bank.id]:2500,[card.id]:7500},'percent')).sort(),[25,76]);
+  assert.equal(allocateSplit(101,{[bank.id]:55,[card.id]:46},'exact')[card.id],46);
+  assert.throws(()=>allocateSplit(101,{[bank.id]:25,[card.id]:75},'percent'));
+});
+test('private backups accept an older ledger and reject unsupported attachment types',()=>{
+  const {ledger,bank}=fixture();
+  const receipts={[bank.id]:'data:image/jpeg;base64,/9j/AAAA'};
+  assert.deepEqual(readBackup(ledger),{ledger,receipts:{}});
+  assert.deepEqual(readBackup(privateBackup({ledger,receipts})),{ledger,receipts});
+  assert.throws(()=>checkReceipts({[bank.id]:'data:text/html,<html>'}));
+  assert.throws(()=>readBackup({format:'keepaside-backup',version:2,ledger,receipts}));
 });
 test('CSV previews legacy exports, quoted notes and duplicate multiplicity',()=>{
   const {ledger,bank}=fixture();

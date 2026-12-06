@@ -27,7 +27,7 @@ STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
-    "/icon.ico": ("SpendSense.ico", "image/x-icon"),
+    "/icon.ico": ("Keepaside.ico" if (HERE / "web" / "Keepaside.ico").exists() else "SpendSense.ico", "image/x-icon"),
 }
 LIMIT = 256 * 1024
 
@@ -103,7 +103,7 @@ class Desktop:
 
     def dispatch(self, action, args):
         if not isinstance(action, str) or action not in self.ACTIONS or not isinstance(args, dict):
-            raise ValueError("Unknown SpendSense action.")
+            raise ValueError("Unknown Keepaside action.")
         with self.mutex:
             return getattr(self, self.ACTIONS[action])(args)
 
@@ -678,7 +678,7 @@ class LocalHandler(BaseHTTPRequestHandler):
         if (not self.trusted_host() or self.path != "/api"
                 or (origin is not None and origin != self.server.origin)
                 or not secrets.compare_digest(token.encode("utf-8"), self.server.token.encode("utf-8"))):
-            self.respond(403, {"error": "Open SpendSense from its launcher."})
+            self.respond(403, {"error": "Open Keepaside from its launcher."})
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -712,7 +712,7 @@ def find_browser():
 
 def message(text):
     if os.name == "nt":
-        ctypes.windll.user32.MessageBoxW(None, text, "SpendSense", 0x10)
+        ctypes.windll.user32.MessageBoxW(None, text, "Keepaside", 0x10)
     else:
         print(text, file=sys.stderr)
 
@@ -732,7 +732,7 @@ def run():
             return 0
         browser = find_browser()
         if not browser:
-            message("Install Microsoft Edge or Google Chrome to open the SpendSense window.")
+            message("Install Microsoft Edge or Google Chrome to open the Keepaside window.")
             return 1
         with tempfile.TemporaryDirectory(prefix="spendsense-window-", ignore_cleanup_errors=True) as profile:
             process = subprocess.Popen([browser, "--app=" + url, "--user-data-dir=" + profile,

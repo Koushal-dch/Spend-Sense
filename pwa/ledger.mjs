@@ -10,7 +10,7 @@ export function amount(value, signed = false) {
   return (Number(whole) * 100 + Number(fraction.padEnd(2, '0'))) * (text.startsWith('-') ? -1 : 1);
 }
 export const validDate = v => typeof v === 'string' && /^(19|20)\d\d-\d\d-\d\d$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v;
-export const validId = v => typeof v === 'string' && /^[a-f0-9-]{36}$/.test(v);
+export const validId = v => typeof v === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
 export const whole = v => Number.isSafeInteger(v) && Math.abs(v) < 100_000_000_000;
 export const positive = v => whole(v) && v > 0;
 const str = (v, n = 80) => typeof v === 'string' && v.length <= n;
@@ -24,7 +24,8 @@ export function validateLedger(data) {
     && name(e.category) && str(e.note, 240) && str(e.tags, 160);
   const checks = {
     accounts: ['name kind opening', a => name(a.name) && ['cash','bank','card'].includes(a.kind) && whole(a.opening)],
-    entries: [entryFields + ' date cleared', e => entry(e) && validDate(e.date) && typeof e.cleared === 'boolean'],
+    entries: [entryFields + ' date cleared clearedTo', e => entry(e) && validDate(e.date) && typeof e.cleared === 'boolean' &&
+      (!Object.hasOwn(e,'clearedTo') || (e.kind === 'transfer' && typeof e.clearedTo === 'boolean'))],
     budgets: ['category amount start rollover', b => name(b.category) && positive(b.amount) && /^20\d\d-(0[1-9]|1[0-2])$/.test(b.start) && typeof b.rollover === 'boolean'],
     goals: ['name target saved', g => name(g.name) && positive(g.target) && whole(g.saved) && g.saved >= 0 && g.saved <= g.target],
     bills: ['name amount due repeat anchor', b => name(b.name) && positive(b.amount) && validDate(b.due) && ['once','monthly'].includes(b.repeat) && Number.isInteger(b.anchor) && b.anchor >= 1 && b.anchor <= 31],
@@ -43,11 +44,16 @@ export function validateLedger(data) {
 }
 export function balance(ledger, account, through, cleared = false) {
   return ledger.entries.reduce((total, e) => {
-    if (e.date > through || (cleared && !e.cleared)) return total;
-    if (e.account === account.id) return total + (e.kind === 'income' ? e.amount : -e.amount);
-    if (e.kind === 'transfer' && e.to === account.id) return total + e.amount;
-    return total;
+    if (e.date > through || (cleared && !isCleared(e,account.id))) return total;
+    return total + movement(e,account.id);
   }, account.opening);
+}
+export function isCleared(entry, account) {
+  return entry.kind === 'transfer' && entry.to === account ? entry.clearedTo ?? entry.cleared : entry.cleared;
+}
+export function movement(entry, account) {
+  if (entry.account === account) return entry.kind === 'income' ? entry.amount : -entry.amount;
+  return entry.kind === 'transfer' && entry.to === account ? entry.amount : 0;
 }
 export function nextMonth(day, anchor = Number(day.slice(-2))) {
   const [year, month] = day.split('-').map(Number);
@@ -86,6 +92,22 @@ export function payBill(ledger, bill, account, date) {
   else bill.due = nextMonth(bill.due,bill.anchor);
 }
 export const categoryFor = (ledger, text) => ledger.rules.find(r => text.toLowerCase().includes(r.match.toLowerCase()))?.category;
+export function allocateSplit(total, parts, mode) {
+  const ordered = Object.entries(parts).sort(([a],[b])=>a.localeCompare(b,'en'));
+  if (!positive(total) || !ordered.length || (mode==='equal' && total<ordered.length) ||
+      ordered.some(([id,value])=>!validId(id) || !positive(value))) throw Error('Enter valid split shares.');
+  if (mode === 'equal') {
+    const base = Math.floor(total / ordered.length);
+    return Object.fromEntries(ordered.map(([id],index)=>[id,base + (index < total % ordered.length ? 1 : 0)]));
+  }
+  const sum = ordered.reduce((current,[,value])=>current+value,0);
+  if (mode === 'exact' && sum === total) return Object.fromEntries(ordered);
+  if (mode !== 'percent' || sum !== 10000) throw Error(mode==='exact'?'Exact shares must add up to the expense.':'Percentages must add up to 100%.');
+  const weighted = ordered.map(([id,weight])=>({id,share:Math.floor(total*weight/10000),remainder:total*weight%10000}));
+  const extra = total - weighted.reduce((current,part)=>current+part.share,0);
+  weighted.sort((a,b)=>b.remainder-a.remainder || a.id.localeCompare(b.id,'en'));
+  return Object.fromEntries(weighted.map(({id,share},index)=>[id,share+Number(index<extra)]));
+}
 export function parseCsv(input) {
   const rows = [];
   let row = [], field = '', quoted = false, closed = false;

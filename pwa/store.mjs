@@ -1,17 +1,18 @@
 
 import { newLedger } from './ledger.mjs';
 const open = new Promise((resolve,reject) => {
+  // Keep the original database name so rebranding retains existing workspaces.
   const request = indexedDB.open('rupeeweave',1);
   request.onupgradeneeded = () => request.result.createObjectStore('workspace');
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(Error('Could not open browser storage.'));
 });
-export const initial = () => ({ version:0, ledger:newLedger(), sync:null });
+export const initial = () => ({ version:0, ledger:newLedger(), sync:null, receipts:{} });
 export async function load() {
   const db = await open;
   return new Promise((resolve,reject) => {
     const request = db.transaction('workspace').objectStore('workspace').get('personal');
-    request.onsuccess = () => resolve(request.result ?? initial());
+    request.onsuccess = () => resolve({ ...initial(), ...request.result });
     request.onerror = () => reject(Error('Could not read browser storage.'));
   });
 }

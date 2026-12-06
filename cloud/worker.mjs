@@ -1,5 +1,5 @@
 
-import {positive,uid,validId,validateLedger} from '../pwa/ledger.mjs';
+import {allocateSplit,positive,uid,validId,validateLedger} from '../pwa/ledger.mjs';
 const maxLedger = 512 * 1024, day = 86400;
 const json = (data,status=200,extra={})=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',...extra}});
 class Problem extends Error {constructor(status,message){super(message);this.status=status;}}
@@ -40,7 +40,7 @@ export async function handle(request,env) {
     if (!['GET','POST','PUT'].includes(method)) stop(405,'Method not allowed.');
     if (method!=='GET' && request.headers.get('origin')!==url.origin) stop(403,'Request origin is not allowed.');
     const ip=request.headers.get('CF-Connecting-IP') ?? 'unknown';
-    const limiter=path==='/api/session' && method==='POST'?env.AUTH_LIMIT:env.API_LIMIT;
+    const limiter=(path==='/api/session' || path==='/api/rotate-key') && method==='POST'?env.AUTH_LIMIT:env.API_LIMIT;
     if (!(await limiter.limit({key:ip})).success) stop(429,'Too many requests. Try again shortly.');
     const q=(sql,...params)=>env.DB.prepare(sql).bind(...params);
     const first=(sql,...params)=>q(sql,...params).first();
@@ -53,21 +53,25 @@ export async function handle(request,env) {
     if(path==='/api/session' && method==='POST'){
       const input=await readBody(request,2048);
       const session=token(), hash=await digest(session);
-      let id, recovery;
+      let id, recovery, signInHash;
       if(input.create===true){
         recovery=token();
         id=uid();
-        await run('INSERT INTO users(id,key_hash) VALUES (?,?)',id,await digest(recovery));
+        signInHash=await digest(recovery);
       } else {
         assert(tokenShape(input.key),'Enter the 64-character recovery key.');
-        const user=await first('SELECT id FROM users WHERE key_hash=?',await digest(input.key));
+        signInHash=await digest(input.key);
+        const user=await first('SELECT id FROM users WHERE key_hash=?',signInHash);
         if(!user) stop(401,'Recovery key was not recognized.');
         id=user.id;
       }
-      await env.DB.batch([
-        q('DELETE FROM sessions WHERE hash=? OR (user_id=? AND expires<=?)',sessionHash,id,stamp),
-        q('INSERT INTO sessions(hash,user_id,expires) VALUES (?,?,?)',hash,id,stamp+30*day),
-      ]);
+      const statements = [
+        q('DELETE FROM sessions WHERE (hash=? OR (user_id=? AND expires<=?)) AND EXISTS (SELECT 1 FROM users WHERE id=? AND key_hash=?)',sessionHash,id,stamp,id,signInHash),
+        q('INSERT INTO sessions(hash,user_id,expires) SELECT ?,id,? FROM users WHERE id=? AND key_hash=?',hash,stamp+30*day,id,signInHash),
+      ];
+      if (recovery) statements.unshift(q('INSERT INTO users(id,key_hash) VALUES (?,?)',id,signInHash));
+      const results = await env.DB.batch(statements);
+      if (!results.at(-1).meta.changes) stop(401,'Recovery key was not recognized.');
       return json({id,recovery},200,{'Set-Cookie':cookie(session,30*day)});
     }
 
@@ -75,11 +79,27 @@ export async function handle(request,env) {
     if (!session) stop(401,'Connect a cloud account first.');
     const id=session.user_id;
     if(path==='/api/session' && method==='GET') return json({id});
+    const expectedAccount = request.headers.get('X-RW-Account');
+    if ((expectedAccount || path==='/api/ledger' || path==='/api/rotate-key') && expectedAccount!==id) {
+      stop(403,'The linked account changed.');
+    }
     if(path==='/api/logout' && method==='POST'){
       await run('DELETE FROM sessions WHERE hash=?',sessionHash);
       return json({signedOut:true},200,{'Set-Cookie':cookie('',0)});
     }
-    if(path==='/api/ledger' && request.headers.get('X-RW-Account')!==id) stop(403,'The linked account changed.');
+    if(path==='/api/rotate-key' && method==='POST'){
+      const {current,replacement}=await readBody(request,4096);
+      assert(tokenShape(current) && tokenShape(replacement) && current!==replacement,'Enter distinct valid recovery keys.');
+      const [oldHash,newHash]=await Promise.all([digest(current),digest(replacement)]);
+      const changed=await env.DB.batch([
+        q('UPDATE users SET key_hash=? WHERE id=? AND key_hash=? AND EXISTS (SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND expires>?)',
+          newHash,id,oldHash,sessionHash,id,stamp),
+        q('DELETE FROM sessions WHERE user_id=? AND hash<>? AND EXISTS (SELECT 1 FROM users WHERE id=? AND key_hash=?)',
+          id,sessionHash,id,newHash),
+      ]);
+      if(!changed[0].meta.changes) stop(403,'The current recovery key was not recognized.');
+      return json({rotated:true});
+    }
     if(path==='/api/ledger' && method==='GET'){
       const current=await first('SELECT revision,op,ledger FROM users WHERE id=?',id);
       return json({revision:current.revision,operation:current.op,ledger:current.ledger?JSON.parse(current.ledger):null});
@@ -88,16 +108,16 @@ export async function handle(request,env) {
       const {revision,operation,ledger}=await readBody(request,maxLedger);
       assert(Number.isSafeInteger(revision) && revision>=0 && validId(operation),'Invalid ledger revision.');
       try {validateLedger(ledger);} catch {stop(400,'Invalid ledger contents.');}
-      const result=await run('UPDATE users SET ledger=?,revision=revision+1,op=? WHERE id=? AND revision=?',
-        JSON.stringify(ledger),operation,id,revision);
+      const payload=JSON.stringify(ledger);
+      const result=await run('UPDATE users SET ledger=?,revision=revision+1,op=? WHERE id=? AND revision=?',payload,operation,id,revision);
       if(result.meta.changes) return json({revision:revision+1});
-      const current=await first('SELECT revision,op FROM users WHERE id=?',id);
-      if(current.op===operation && current.revision===revision+1) return json({revision:current.revision});
+      const current=await first('SELECT revision,op,ledger FROM users WHERE id=?',id);
+      if(current.op===operation && current.revision===revision+1 && current.ledger===payload) return json({revision:current.revision});
       return json({error:'The cloud ledger changed.',revision:current.revision},409);
     }
 
     if(path==='/api/circles' && method==='GET'){
-      return json({circles:await all('SELECT c.id,c.name,c.owner FROM members m JOIN circles c ON c.id=m.circle_id WHERE m.user_id=? ORDER BY c.created DESC',id)});
+      return json({circles:await all('SELECT c.id,c.name,c.owner FROM members m JOIN circles c ON c.id=m.circle_id WHERE m.user_id=? AND m.active=1 ORDER BY c.created DESC',id)});
     }
     if(path==='/api/circles' && method==='POST'){
       const {name,display}=await readBody(request,2048);
@@ -116,25 +136,35 @@ export async function handle(request,env) {
       assert(tokenShape(invite) && clean(display),'Enter an invitation code and display name.');
       const hash=await digest(invite);
       const results=await env.DB.batch([
-        q('INSERT OR IGNORE INTO members(circle_id,user_id,name) SELECT circle_id,recipient,? FROM invites WHERE hash=? AND recipient=? AND expires>? AND (SELECT COUNT(*) FROM members WHERE user_id=?)<30 AND (SELECT COUNT(*) FROM members WHERE circle_id=invites.circle_id)<30',display.trim(),hash,id,stamp,id),
+        q('INSERT INTO members(circle_id,user_id,name) SELECT circle_id,recipient,? FROM invites WHERE hash=? AND recipient=? AND expires>? AND (EXISTS (SELECT 1 FROM members WHERE circle_id=invites.circle_id AND user_id=invites.recipient) OR ((SELECT COUNT(*) FROM members WHERE user_id=?)<30 AND (SELECT COUNT(*) FROM members WHERE circle_id=invites.circle_id)<30)) ON CONFLICT(circle_id,user_id) DO UPDATE SET active=1,name=excluded.name WHERE members.active=0',display.trim(),hash,id,stamp,id),
         q('DELETE FROM invites WHERE hash=? AND recipient=? AND EXISTS (SELECT 1 FROM members WHERE circle_id=invites.circle_id AND user_id=?)',hash,id,id),
       ]);
       if(!results[0].meta.changes) stop(404,'Invite is unavailable, already used, or the Circle limit was reached.');
       return json({joined:true});
     }
 
-    const match=path.match(/^\/api\/circles\/([a-f0-9-]{36})(?:\/(invite|expense|payment|confirm))?$/);
+    const match=path.match(/^\/api\/circles\/([a-f0-9-]{36})(?:\/(invite|expense|payment|confirm|remove))?$/);
     if(!match) stop(404,'Unknown service.');
     const [,circle,action]=match;
-    const membership=await first('SELECT c.owner FROM members m JOIN circles c ON c.id=m.circle_id WHERE m.circle_id=? AND m.user_id=?',circle,id);
+    const membership=await first('SELECT c.owner FROM members m JOIN circles c ON c.id=m.circle_id WHERE m.circle_id=? AND m.user_id=? AND m.active=1',circle,id);
     if(!membership) stop(404,'Circle unavailable.');
     if(!action && method==='GET'){
-      const members=await all('SELECT user_id AS id,name FROM members WHERE circle_id=? ORDER BY user_id',circle);
+      const members=await all('SELECT user_id AS id,name,active FROM members WHERE circle_id=? ORDER BY user_id',circle);
       const activity=await all('SELECT id,author,recipient,kind,amount,note,shares,confirmed,confirmed_at,created FROM activity WHERE circle_id=? ORDER BY created DESC,id DESC LIMIT 500',circle);
       return json({members,activity:activity.map(event=>({...event,shares:event.shares?JSON.parse(event.shares):null}))});
     }
     if(method!=='POST') stop(405,'Method not allowed.');
     const input=await readBody(request,8192);
+    if(action==='remove'){
+      if(membership.owner!==id) stop(403,'Only the organizer can remove members.');
+      assert(validId(input.member) && input.member!==id,'Choose another member to remove.');
+      const updates = await env.DB.batch([
+        q('UPDATE members SET active=0 WHERE circle_id=? AND user_id=? AND active=1',circle,input.member),
+        q('DELETE FROM invites WHERE circle_id=? AND recipient=?',circle,input.member),
+      ]);
+      if (!updates[0].meta.changes) stop(404,'Active member unavailable.');
+      return json({removed:true});
+    }
     if(action==='invite'){
       if(membership.owner!==id) stop(403,'Only the organizer can invite.');
       assert(validId(input.recipient) && input.recipient!==id,'Enter the recipient’s account code.');
@@ -149,7 +179,7 @@ export async function handle(request,env) {
     }
     if(action==='confirm'){
       assert(validId(input.event),'Invalid payment.');
-      const result=await run("UPDATE activity SET confirmed=1,confirmed_at=CURRENT_TIMESTAMP WHERE id=? AND circle_id=? AND recipient=? AND kind='payment' AND confirmed=0",input.event,circle,id);
+      const result=await run("UPDATE activity SET confirmed=1,confirmed_at=CURRENT_TIMESTAMP WHERE id=? AND circle_id=? AND recipient=? AND kind='payment' AND confirmed=0 AND EXISTS (SELECT 1 FROM members WHERE circle_id=activity.circle_id AND user_id=activity.recipient AND active=1)",input.event,circle,id);
       if(!result.meta.changes){
         const confirmed=await first("SELECT id FROM activity WHERE id=? AND circle_id=? AND recipient=? AND kind='payment' AND confirmed=1",input.event,circle,id);
         if(!confirmed) stop(404,'Pending payment unavailable.');
@@ -160,19 +190,26 @@ export async function handle(request,env) {
     assert(validId(input.event) && positive(input.amount) && clean(input.note,160),'Enter an amount and description.');
     const prior=await first('SELECT id FROM activity WHERE id=? AND circle_id=? AND author=? AND kind=?',input.event,circle,id,action);
     if(prior) return json({id:input.event});
-    const members=await all('SELECT user_id FROM members WHERE circle_id=? ORDER BY user_id',circle);
+    const members=await all('SELECT user_id FROM members WHERE circle_id=? AND active=1 ORDER BY user_id',circle);
     const ids=members.map(m=>m.user_id), recipient=action==='payment'?input.recipient:null;
     if(action==='payment') assert(ids.includes(recipient) && id!==recipient,'Choose another member.');
     let shares=null;
+    let affected=[id,recipient];
     if(action==='expense'){
-      const participants=Array.isArray(input.participants)?[...new Set(input.participants)].sort():[];
-      assert(participants.length>0 && participants.length<=ids.length && participants.every(member=>ids.includes(member)) &&
-        input.amount>=participants.length,'Choose Circle members and enough paise to split.');
-      const base=Math.floor(input.amount/participants.length);
-      shares=JSON.stringify(Object.fromEntries(participants.map((member,i)=>[member,base+(i<input.amount%participants.length?1:0)])));
+      const participants=Array.isArray(input.participants)?[...new Set(input.participants)]:[];
+      const mode = input.split ?? 'equal';
+      const parts = mode==='equal'?Object.fromEntries(participants.map(member=>[member,1])):input.parts;
+      assert(parts && typeof parts==='object' && !Array.isArray(parts) && Object.keys(parts).every(member=>ids.includes(member)),
+        'Choose active Circle members for the split.');
+      try { shares=JSON.stringify(allocateSplit(input.amount,parts,mode)); }
+      catch (error) { stop(400,error.message); }
+      affected=[id,...Object.keys(parts)];
     }
-    const result=await run('INSERT OR IGNORE INTO activity(id,circle_id,author,recipient,kind,amount,note,shares) SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM activity WHERE circle_id=?)<500',
-      input.event,circle,id,recipient,action,input.amount,input.note.trim(),shares,circle);
+    const result=await run(`INSERT OR IGNORE INTO activity(id,circle_id,author,recipient,kind,amount,note,shares)
+      SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM activity WHERE circle_id=?)<500
+      AND NOT EXISTS (SELECT 1 FROM json_each(?) AS required WHERE NOT EXISTS
+        (SELECT 1 FROM members WHERE circle_id=? AND user_id=required.value AND active=1))`,
+      input.event,circle,id,recipient,action,input.amount,input.note.trim(),shares,circle,JSON.stringify(affected),circle);
     if(!result.meta.changes){
       const retry=await first('SELECT id FROM activity WHERE id=? AND circle_id=? AND author=? AND kind=?',input.event,circle,id,action);
       if(!retry) stop(409,'Circle activity limit reached, or the entry already exists.');

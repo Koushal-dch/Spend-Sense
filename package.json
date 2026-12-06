@@ -1,5 +1,5 @@
 {
-  "name": "rupeeweave",
+  "name": "keepaside",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -9,7 +9,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test tests/ledger.test.mjs tests/worker.test.mjs",
-    "test:browser": "node --test tests/browser.test.mjs",
+    "test:browser": "node --test tests/browser.test.mjs tests/workflows.test.mjs",
     "preview": "node scripts/preview.mjs",
     "dev:cloud": "wrangler dev"
   },

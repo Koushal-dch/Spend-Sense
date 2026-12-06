@@ -1,7 +1,7 @@
 
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "rupeeweave",
+  "name": "keepaside",
   "main": "cloud/worker.mjs",
   "compatibility_date": "2025-09-01",
   "workers_dev": true,

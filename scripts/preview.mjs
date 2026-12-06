@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 const root = new URL('../dist/',import.meta.url);
 const types = { html:'text/html; charset=utf-8', css:'text/css', js:'text/javascript', mjs:'text/javascript', webmanifest:'application/manifest+json', png:'image/png' };
 const security = {
-  'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer',
 };
 export function preview() {

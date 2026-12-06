@@ -52,6 +52,6 @@ jobs:
           python package_windows.py --python-runtime $runtime
       - uses: actions/upload-artifact@v4
         with:
-          name: SpendSense-Windows-x64
-          path: SpendSense-Windows-x64.zip
+          name: Keepaside-Windows-x64
+          path: Keepaside-Windows-x64.zip
           if-no-files-found: error

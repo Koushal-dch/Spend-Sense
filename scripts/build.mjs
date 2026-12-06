@@ -22,10 +22,11 @@ for(const n of [192,512]){
   const header=Buffer.alloc(13);
   header.writeUInt32BE(n,0);header.writeUInt32BE(n,4);header[8]=8;header[9]=2;
   for(let y=0;y<n;y++) for(let x=0;x<n;x++){
-    const px=x/n, py=y/n, line=0.5+0.11*Math.sin((px-0.5)*11);
-    const upper=px>.24 && px<.76 && Math.abs(py-line)<.043;
-    const lower=px>.24 && px<.76 && Math.abs(py-(1-line))<.043;
-    const color=upper?[215,244,170]:lower?[87,164,131]:[16,41,33];
+    const px=x/n, py=y/n;
+    const shelf=px>.27 && px<.73 && py>.60 && py<.68;
+    const bar=px>.33 && px<.42 && py>.37 && py<.61;
+    const fold=px>.44 && px<.67 && Math.abs(py-(.57-(px-.44)*.87))<.046;
+    const color=shelf || bar || fold?[221,234,187]:[16,42,35];
     raw.set(color,y*(n*3+1)+1+x*3);
   }
   await writeFile(new URL('icon-'+n+'.png',target),Buffer.concat([
@@ -35,5 +36,5 @@ for(const n of [192,512]){
 const hash=createHash('sha256');
 for(const name of (await readdir(source)).sort()) hash.update(await readFile(new URL(name,source)));
 const sw=new URL('sw.js',target);
-await writeFile(sw,(await readFile(sw,'utf8')).replace('rupeeweave-shell-1','rupeeweave-shell-'+hash.digest('hex').slice(0,16)));
-console.log('Built RupeeWeave in dist/');
+await writeFile(sw,(await readFile(sw,'utf8')).replace('keepaside-shell-1','keepaside-shell-'+hash.digest('hex').slice(0,16)));
+console.log('Built Keepaside in dist/');

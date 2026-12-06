@@ -1,12 +1,12 @@
 {
   "id": "./",
-  "name": "RupeeWeave",
-  "short_name": "RupeeWeave",
+  "name": "Keepaside",
+  "short_name": "Keepaside",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f4f5ef",
-  "theme_color": "#102921",
+  "background_color": "#f5f6ef",
+  "theme_color": "#102a23",
   "icons": [
     {
       "src": "./icon-192.png",

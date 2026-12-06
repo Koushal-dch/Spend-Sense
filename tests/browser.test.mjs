@@ -27,6 +27,8 @@ for(const [label,options] of [['desktop',{viewport:{width:1440,height:900}}],['m
       const dialog=page.getByRole('dialog');
       await page.goto(url);
       await page.getByRole('heading',{name:'Overview'}).waitFor();
+      await page.getByText('Your money. Made simple.',{exact:true}).waitFor();
+      await page.getByRole('link',{name:'Keepaside',exact:true}).waitFor();
       await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
       await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
       await button('Add account').click();
@@ -53,7 +55,7 @@ for(const [label,options] of [['desktop',{viewport:{width:1440,height:900}}],['m
       const installable=await page.evaluate(async()=>{
         const manifest=await fetch('/manifest.webmanifest').then(r=>r.json());
         const icons=await Promise.all(manifest.icons.map(async icon=>(await fetch(icon.src)).ok));
-        return manifest.display==='standalone' && icons.every(Boolean);
+        return manifest.name==='Keepaside' && manifest.display==='standalone' && icons.every(Boolean);
       });
       assert.equal(installable,true);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);

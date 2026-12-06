@@ -1,5 +1,6 @@
 
 import {amount,money,uid,validateLedger} from './ledger.mjs';
+import {downloadFile,privateBackup} from './receipts.mjs';
 const encoder = new TextEncoder();
 const fingerprint = async ledger => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(ledger)))), n=>n.toString(16).padStart(2,'0')).join('');
 let busy = false;
@@ -63,10 +64,8 @@ export function renderCloud(ui) {
         '<div class="fields">'+choose('Keep this copy','choice',[['','Choose a copy'],['device','Device ledger'],['cloud','Cloud ledger']])+'</div>',
         f=>syncChanges(identity,{kind:f.choice,revision:remote.revision,version:state.version}),'Apply choice',el=>{
           for(const button of el.querySelectorAll('[data-copy]')) button.onclick=()=>{
-            const data=button.dataset.copy==='cloud'?remote.ledger:state.ledger;
-            const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
-            const a=document.createElement('a');a.href=url;a.download='rupeeweave-'+button.dataset.copy+'.json';a.click();
-            setTimeout(()=>URL.revokeObjectURL(url),1000);
+            const data=button.dataset.copy==='cloud'?remote.ledger:privateBackup(state);
+            downloadFile(JSON.stringify(data,null,2),'application/json','keepaside-'+button.dataset.copy+'.json');
           };
         });
       return false;
@@ -114,6 +113,17 @@ export function renderCloud(ui) {
       return !create;
     },create?'Create account':'Connect');
   }
+  function rotateKey(identity) {
+    const replacement = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte=>byte.toString(16).padStart(2,'0')).join('');
+    form('Replace recovery key',
+      '<p>Save the replacement key before submitting. The previous key and every other signed-in browser will lose access.</p>'+
+      '<label>Replacement recovery key<input readonly value="'+esc(replacement)+'"></label>'+
+      '<div class="fields"><label>Current recovery key<input name="current" required pattern="[a-f0-9]{64}" type="password" autocomplete="off"></label></div>',
+      async fields=>{
+        await api('rotate-key','POST',{current:fields.current,replacement},identity);
+        flash('Recovery key replaced. Other sessions signed out.');
+      },'Replace key');
+  }
   async function settings(identity) {
     const binding=getState().sync;
     cloud.innerHTML=panel('Cloud account',identity?
@@ -126,7 +136,7 @@ export function renderCloud(ui) {
             await updateQuiet(next=>{next.sync={id:identity,revision:0,hash:null};});
             return syncChanges(identity);
           },'Link and sync');
-      }))+action('Sign out',async ()=>{await api('logout','POST',{});await refresh();})+'</div>':
+      }))+action('Replace recovery key',()=>rotateKey(identity))+action('Sign out',async ()=>{await api('logout','POST',{},identity);await refresh();})+'</div>':
       '<p>Use a recovery key for optional personal sync and shared Circles. Save the key somewhere private because there is no email reset.</p><div class="actions">'+
       action('Create cloud account',()=>signIn(true))+action('Connect with key',()=>signIn(false))+'</div>');
   }
@@ -135,15 +145,18 @@ export function renderCloud(ui) {
       cloud.innerHTML=panel('Connect to use Circles','<p><a href="#settings">Open Settings</a> to create or connect your cloud account.</p>');
       return;
     }
-    const data=await api('circles');
+    const data=await api('circles','GET',undefined,identity);
     cloud.innerHTML=panel('Your Circles','<p>Invitation account code <code>'+esc(identity)+'</code></p>'+
       list(data.circles.map(c=>row(esc(c.name),action('Open',()=>openCircle(c,identity)))),'Create a Circle or ask an organizer for an invite.')+
       '<div class="actions">'+action('Create Circle',()=>form('Create a Circle','<div class="fields">'+input('Circle name','name')+input('Your display name','display')+
-      '</div>',async f=>{await api('circles','POST',f);await refresh();}))+action('Join Circle',()=>form('Join a Circle','<div class="fields">'+
-      input('Invitation code','invite','', 'text',true,64)+input('Your display name','display')+'</div>',async f=>{await api('join','POST',f);await refresh();}))+'</div>');
+      '</div>',async f=>{await api('circles','POST',f,identity);await refresh();}))+action('Join Circle',()=>form('Join a Circle','<div class="fields">'+
+      input('Invitation code','invite','', 'text',true,64)+input('Your display name','display')+'</div>',async f=>{await api('join','POST',f,identity);await refresh();}))+'</div>');
   }
   async function openCircle(circle,identity) {
-    const path='circles/'+circle.id, data=await api(path);
+    const path='circles/'+circle.id;
+    const data=await api(path,'GET',undefined,identity);
+    const active = data.members.filter(member=>member.active);
+    const activeIds = new Set(active.map(member=>member.id));
     const people = new Map(data.members.map(m=>[m.id,m.name]));
     const balances = new Map(data.members.map(m=>[m.id,0]));
     const adjust=(id,value)=>balances.set(id,balances.get(id)+value);
@@ -167,28 +180,55 @@ export function renderCloud(ui) {
     const change=(kind,prefill={})=>{
       const event=uid();
       const fields=price('Amount (₹)','amount',prefill.amount?(prefill.amount/100).toFixed(2):'')+input('Description','note',kind==='payment'?'Settlement':'','text',true,160)+
-        (kind==='payment'?choose('Recipient','recipient',data.members.filter(m=>m.id!==identity).map(m=>[m.id,m.name]),prefill.recipient):
-          '<fieldset><legend>Split equally between</legend>'+data.members.map(m=>'<label class="check"><input type="checkbox" name="participant" value="'+esc(m.id)+'" checked>'+esc(m.name)+'</label>').join('')+'</fieldset>');
-      form(kind==='payment'?'Record a payment':'Add shared expense','<div class="fields">'+fields+'</div>',async(f,el)=>{
-        await api(path+'/'+kind,'POST',{...f,event,amount:amount(f.amount),participants:new FormData(el).getAll('participant')});
+        (kind==='payment'?choose('Recipient','recipient',active.filter(m=>m.id!==identity).map(m=>[m.id,m.name]),prefill.recipient):
+          choose('Split method','split',[['equal','Equal'],['exact','Exact amounts'],['percent','Percentages']]));
+      const splitFields = kind==='payment'?'':'<fieldset data-equal><legend>Split between</legend>'+active.map(m=>
+        '<label class="check"><input type="checkbox" name="participant" value="'+esc(m.id)+'" checked>'+esc(m.name)+'</label>').join('')+
+        '</fieldset><fieldset data-custom hidden><legend data-split-label></legend><div class="fields">'+
+        active.map(m=>'<label>'+esc(m.name)+'<input name="share-'+m.id+'" inputmode="decimal" pattern="[0-9]{1,9}([.][0-9]{1,2})?" disabled></label>').join('')+
+        '</div></fieldset>';
+      form(kind==='payment'?'Record a payment':'Add shared expense','<div class="fields">'+fields+'</div>'+splitFields,async(f,el)=>{
+        const values = new FormData(el);
+        const parts = Object.fromEntries(active.filter(m=>values.get('share-'+m.id)).map(m=>[m.id,amount(values.get('share-'+m.id))]));
+        await api(path+'/'+kind,'POST',{event,amount:amount(f.amount),note:f.note,recipient:f.recipient,
+          split:f.split,participants:values.getAll('participant'),parts},identity);
         await openCircle(circle,identity);
+      },'Save',el=>{
+        if(kind==='payment') return;
+        const equal = el.querySelector('[data-equal]');
+        const custom = el.querySelector('[data-custom]');
+        el.elements.split.onchange=()=>{
+          const isEqual = el.elements.split.value==='equal';
+          equal.hidden = equal.disabled = !isEqual;
+          custom.hidden = custom.disabled = isEqual;
+          for (const field of custom.querySelectorAll('input')) field.disabled = isEqual;
+          custom.querySelector('[data-split-label]').textContent = el.elements.split.value==='exact'?'Amount in ₹ per member':'Percentage per member';
+        };
+        el.elements.split.onchange();
       });
     };
+    const names = data.members.map(member=>row(esc(member.name)+(member.active?'':' <small>Former member</small>'),
+      circle.owner===identity && member.id!==identity && member.active?action('Remove',()=>form('Remove '+esc(member.name),
+        '<p>This member loses access immediately. Earlier expenses and payments stay in the Circle history.</p>',async ()=>{
+          await api(path+'/remove','POST',{member:member.id},identity);
+          await openCircle(circle,identity);
+        },'Remove member')):''));
     cloud.innerHTML=panel(esc(circle.name),'<div class="actions">'+action('All Circles',refresh)+action('Add expense',()=>change('expense'))+
-      (people.size>1?action('Record payment',()=>change('payment')):'')+
+      (active.length>1?action('Record payment',()=>change('payment')):'')+
       (circle.owner===identity?action('Invite member',()=>form('Invite member',input('Recipient account code','recipient'),async(f,el)=>{
-        const result=await api(path+'/invite','POST',f);
+        const result=await api(path+'/invite','POST',f,identity);
         el.querySelector('[role=alert]').insertAdjacentHTML('beforebegin','<label>Share this code with the recipient (expires in 48 hours)<input readonly value="'+esc(result.invitation)+'"></label>');
         el.querySelector('button[type=submit]').remove();
         return false;
       },'Create invitation')):'')+'</div>')+
+      panel('Members',list(names,'No members.'))+
       panel('Suggested settlements',list(suggestions.map(([from,to,n])=>row(esc(people.get(from))+' pays '+esc(people.get(to))+' · '+money(n),
-        from===identity?action('Record payment',()=>change('payment',{recipient:to,amount:n})):'')), 'Everyone is settled.'))+
+        from===identity && activeIds.has(to)?action('Record payment',()=>change('payment',{recipient:to,amount:n})):'')), 'Everyone is settled.'))+
       panel('Activity',list(data.activity.map(e=>row('<strong>'+esc(e.note)+'</strong> · '+money(e.amount)+
         '<br><small>'+esc(people.get(e.author))+(e.kind==='payment'?' → '+esc(people.get(e.recipient))+' · '+(e.confirmed?'Confirmed':'Awaiting confirmation'):' · Shared expense')+
         ' · '+esc(e.created)+'</small>',e.kind==='payment'&&!e.confirmed&&e.recipient===identity?
         action('Confirm receipt',()=>form('Confirm receipt','<p>Confirm you received '+money(e.amount)+' from '+esc(people.get(e.author))+'.</p>',async ()=>{
-          await api(path+'/confirm','POST',{event:e.id});await openCircle(circle,identity);
+          await api(path+'/confirm','POST',{event:e.id},identity);await openCircle(circle,identity);
         },'Confirm receipt')):'')), 'No shared activity.'));
   }
   async function refresh() {

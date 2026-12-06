@@ -59,7 +59,7 @@ async function api(action, args = {}) {
     body: JSON.stringify({action,args})
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "SpendSense could not complete that action.");
+  if (!response.ok) throw new Error(result.error || "Keepaside could not complete that action.");
   return result;
 }
 
@@ -89,7 +89,7 @@ function button(label, action, options = {}) {
 }
 
 function brand() {
-  return '<div class="brand"><span class="brand-mark" aria-hidden="true">S</span><span>SpendSense</span></div>';
+  return '<div class="brand"><span class="brand-mark" aria-hidden="true">K</span><span>Keepaside</span></div>';
 }
 
 function render() {
@@ -122,12 +122,12 @@ function welcome() {
     '"><span class="avatar" aria-hidden="true">' + initial(profile.name) + "</span>" +
     esc(profile.name) + "</button>").join("");
   return '<main class="welcome"><section class="card welcome-panel">' + brand() +
-    '<h1>' + (profiles ? "Who’s using SpendSense?" : "Create your profile") + "</h1>" +
+    '<h1>' + (profiles ? "Who’s using Keepaside?" : "Create your profile") + "</h1>" +
     '<p class="muted">' + (profiles ? "Choose your profile to open your finances."
       : "Create a profile to track your spending, or bring over your existing SpendSense data.") + "</p>" +
     (profiles ? '<div class="profile-list">' + profiles + "</div>" : "") +
     '<div class="button-row">' + button("Add person", "add-profile", {style:"primary"}) +
-    (!profiles ? button("Import V3 data", "import") : "") + button(
+    (!profiles ? button("Import SpendSense data", "import") : "") + button(
       state.settings.theme === "dark" ? "Light mode" : "Dark mode", "theme", {style:"text"}) +
     "</div></section></main>";
 }
@@ -597,8 +597,8 @@ async function intro() {
     return;
   }
   root.innerHTML = '<main class="intro" tabindex="0" role="button" aria-label="Skip introduction">' +
-    '<div><span class="brand-mark" aria-hidden="true">S</span><h1><span id="intro-title"></span>' +
-    '<span class="caret" aria-hidden="true">|</span></h1><p class="muted" id="intro-tag" hidden>Spend mindfully. Live confidently.</p>' +
+    '<div><span class="brand-mark" aria-hidden="true">K</span><h1><span id="intro-title"></span>' +
+    '<span class="caret" aria-hidden="true">|</span></h1><p class="muted" id="intro-tag" hidden>Your money. Made simple.</p>' +
     '<p class="muted">Click or press a key to skip</p></div></main>';
   const panel = root.querySelector("main");
   const title = root.querySelector("#intro-title");
@@ -621,7 +621,7 @@ async function intro() {
     panel.focus();
     const times = [140,240,345,435,560,675,780,860,1030,1140];
     times.forEach((ms,index) => jobs.push(setTimeout(() => {
-      title.textContent = "SpendSense".slice(0,index+1);
+      title.textContent = "Keepaside".slice(0,index+1);
     },ms)));
     jobs.push(setTimeout(() => { tag.hidden = false; },1260));
     jobs.push(setTimeout(finish,2700));
@@ -638,7 +638,7 @@ function settings() {
       button("Switch person","switch-person") + "</div></div>" +
     '<div class="settings-file"><h3>Local data</h3><div class="button-row">' +
       button("Export backup","backup") + button("Restore backup","restore") + "</div></div>" +
-    '<div class="settings-file"><h3>Application</h3><div class="button-row">' + button("Close SpendSense","exit") +
+    '<div class="settings-file"><h3>Application</h3><div class="button-row">' + button("Close Keepaside","exit") +
     "</div></div>",{caption:"Save settings",submit:form => commit("settings",{theme:form.elements.theme.value,
       show_intro:form.elements.show_intro.checked,reduce_motion:form.elements.reduce_motion.checked})});
 }
@@ -803,7 +803,7 @@ function fileForm(mode) {
   const info = {
     export:["Export local backup","A backup includes financial records and PIN hashes for local profiles. Choose a private location.","save-backup","Backup ZIP"],
     restore:["Restore local backup","Choose a ZIP to preview the files it contains.","open-backup","Backup ZIP"],
-    import:["Import SpendSense V3 data","Choose settings.json in the old data folder. SpendSense will copy the recognized files.","open-settings","Old settings.json"]
+    import:["Import SpendSense data","Choose settings.json in the old data folder. Keepaside will copy the recognized files.","open-settings","Old settings.json"]
   }[mode];
   showForm(info[0],'<p class="muted">' + esc(info[1]) + "</p>" + pathPicker(info[2],info[3]),{
     caption:"Preview",submit:async form => backupPreview(await api("backup_prepare",{mode,...values(form)}))
@@ -944,7 +944,7 @@ const actions = {
     await api("close");
     closeSheet();
     root.innerHTML = '<main class="welcome"><div class="card welcome-panel">' + brand() +
-      "<h1>SpendSense is closed.</h1><p class='muted'>You can close this window.</p></div></main>";
+      "<h1>Keepaside is closed.</h1><p class='muted'>You can close this window.</p></div></main>";
   }
 };
 
@@ -1024,7 +1024,7 @@ window.addEventListener("keydown", event => {
 load().catch(error => {
   root.setAttribute("aria-busy","false");
   root.innerHTML = '<main class="welcome"><div class="card welcome-panel">' + brand() +
-    '<h1>SpendSense could not open.</h1><p class="muted">' + esc(error.message) + "</p></div></main>";
+    '<h1>Keepaside could not open.</h1><p class="muted">' + esc(error.message) + "</p></div></main>";
 });
 setInterval(() => {
   if (!stopping && state?.profile && space === "circle" && !sheet.open && !showingIntro &&
