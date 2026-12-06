@@ -1,0 +1,20 @@
+{
+  "name": "rupeeweave",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/ledger.test.mjs tests/worker.test.mjs",
+    "test:browser": "node --test tests/browser.test.mjs",
+    "preview": "node scripts/preview.mjs",
+    "dev:cloud": "wrangler dev"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2",
+    "wrangler": "4.171.0"
+  }
+}

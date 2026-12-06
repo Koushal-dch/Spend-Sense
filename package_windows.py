@@ -1,0 +1,70 @@
+"""Build the portable Windows x64 archive from an official CPython runtime."""
+
+import argparse
+import os
+import shutil
+import subprocess
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+ENGINE = ROOT / "engine"
+RUNTIME_FILES = {"LICENSE.txt", "python312.zip", "python312._pth", "python.exe",
+                 "pythonw.exe", "python3.dll", "python312.dll"}
+
+
+def stage_runtime(source, target):
+    if not all((source / name).is_file() for name in RUNTIME_FILES):
+        raise ValueError("Use the extracted official CPython 3.12 Windows x64 embeddable package.")
+    target.mkdir()
+    for file in source.iterdir():
+        if file.is_file() and (file.name in RUNTIME_FILES or file.suffix.lower() in {".dll", ".pyd"}):
+            shutil.copyfile(file, target / file.name)
+
+def stage_app(target, runtime, compiler):
+    (target / "engine").mkdir(parents=True)
+    (target / "web").mkdir()
+    for name in ("desktop.py", "Launcher.cs"):
+        shutil.copyfile(ROOT / name, target / name)
+    for name in ("logic.py", "storage.py"):
+        shutil.copyfile(ENGINE / name, target / "engine" / name)
+    for name in ("index.html", "app.css", "app.js", "SpendSense.ico"):
+        shutil.copyfile(ROOT / "web" / name, target / "web" / name)
+    shutil.copyfile(ROOT / "WINDOWS.md", target / "README.md")
+    stage_runtime(runtime, target / "runtime")
+    subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64",
+                    "/reference:System.Windows.Forms.dll",
+                    "/win32icon:" + str(target / "web" / "SpendSense.ico"),
+                    "/out:" + str(target / "SpendSense.exe"), str(target / "Launcher.cs")],
+                   cwd=target, check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--python-runtime", required=True, type=Path)
+    parser.add_argument("--compiler", type=Path, default=Path(os.environ.get("WINDIR", r"C:\Windows")) /
+                        "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe")
+    parser.add_argument("--output", type=Path, default=ROOT / "SpendSense-Windows-x64.zip")
+    args = parser.parse_args()
+    output = args.output.resolve()
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".spendsense-build-") as stage:
+        folder = Path(stage) / "SpendSense"
+        stage_app(folder, args.python_runtime.resolve(), args.compiler.resolve())
+        subprocess.run([str(folder / "runtime" / "python.exe"), "-B", "-c",
+                        "import ctypes,http.server,ssl,hashlib,decimal,sys; assert sys.maxsize > 2**32; "
+                        "assert hashlib.pbkdf2_hmac('sha256',b'example',b'sample',2)"],
+                       cwd=folder, check=True)
+        partial = Path(stage) / output.name
+        with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, compresslevel=7) as archive:
+            for file in sorted(folder.rglob("*")):
+                if file.is_file():
+                    archive.write(file, "SpendSense/" + file.relative_to(folder).as_posix())
+        with zipfile.ZipFile(partial) as archive:
+            assert archive.testzip() is None
+        os.replace(partial, output)
+    print(output)
+
+
+if __name__ == "__main__":
+    main()

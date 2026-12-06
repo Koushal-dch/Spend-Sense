@@ -1,0 +1,275 @@
+
+import {amount,balance,categoryFor,importPreview,money,payBill,plan,today,uid,validateLedger} from './ledger.mjs';
+import {load,save} from './store.mjs';
+import {renderCloud} from './sync.mjs';
+
+const main = document.querySelector('main'), editor = document.querySelector('#editor'), notice = document.querySelector('#notice');
+const routes = ['overview','ledger','plan','circles','settings'];
+let state, filter = '', categoryFilter = '', selected = new Set(), timer, revisionBusy = false;
+const channel = 'BroadcastChannel' in window ? new BroadcastChannel('rupeeweave-updates') : null;
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const route = () => routes.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
+const heading = (title,subtitle,action='') => '<div class="heading"><div><h1>'+title+'</h1><p class="muted">'+subtitle+'</p></div>'+action+'</div>';
+const button = (label,action,id='',primary=false) => '<button type="button" '+(primary?'class="primary" ':'')+'data-action="'+action+'" data-id="'+esc(id)+'">'+label+'</button>';
+const row = (left,right) => '<div class="row"><div>'+left+'</div><div class="actions">'+right+'</div></div>';
+const panel = (title,content) => '<section class="panel"><h2>'+title+'</h2>'+content+'</section>';
+const list = (items,empty) => items.length ? '<ul class="items">'+items.map(item=>'<li>'+item+'</li>').join('')+'</ul>' : '<p class="muted">'+empty+'</p>';
+const input = (label,key,value='',type='text',required=true,max=80) => '<label>'+label+'<input name="'+key+'" type="'+type+'" value="'+esc(value)+'" '+(required?'required ':'')+'maxlength="'+max+'"></label>';
+const price = (label,key,value='',signed=false) => '<label>'+label+'<input name="'+key+'" inputmode="decimal" value="'+esc(value)+'" pattern="'+(signed?'-?':'')+'[0-9]{1,9}([.][0-9]{1,2})?" required></label>';
+const choose = (label,key,options,value='') => '<label>'+label+'<select name="'+key+'" required>'+options.map(([id,name])=>'<option value="'+esc(id)+'" '+(value===id?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select></label>';
+const check = (label,key,value) => '<label class="check"><input type="checkbox" name="'+key+'" '+(value?'checked':'')+'>'+label+'</label>';
+const asPrice = p => p == null ? '' : (p/100).toFixed(2);
+const accounts = () => state.ledger.accounts.map(a=>[a.id,a.name]);
+const accountName = id => state.ledger.accounts.find(a=>a.id===id)?.name ?? '';
+const errorText = e => e instanceof Error ? e.message : 'The operation could not be completed.';
+function flash(text) {
+  notice.textContent = text;
+  clearTimeout(timer);
+  timer = setTimeout(()=>{ notice.textContent = ''; },5500);
+}
+async function update(change, redraw=true) {
+  if (revisionBusy) throw Error('A change is already being saved.');
+  revisionBusy = true;
+  const next = structuredClone(state);
+  try {
+    change(next);
+    validateLedger(next.ledger);
+    state = await save(next,state.version);
+    channel?.postMessage(state.version);
+  } finally { revisionBusy = false; }
+  if (redraw) render();
+}
+const commit = (change,redraw) => update(next=>change(next.ledger),redraw);
+const upsert = (ledger,key,record) => {
+  const index = ledger[key].findIndex(item=>item.id===record.id);
+  if (index < 0) ledger[key].push(record);
+  else ledger[key][index] = record;
+};
+function form(title,fields,onSave,label='Save',setup) {
+  editor.innerHTML = '<form><h2 id="form-title">'+title+'</h2>'+fields+'<p role="alert"></p><div class="actions"><button class="primary" type="submit">'+label+'</button><button type="button" data-cancel>Cancel</button></div></form>';
+  const element = editor.querySelector('form');
+  element.querySelector('[data-cancel]').onclick = () => editor.close();
+  element.onsubmit = async event => {
+    event.preventDefault();
+    const submit = element.querySelector('button[type=submit]'), error = element.querySelector('[role=alert]');
+    error.textContent = '';
+    submit.disabled = true;
+    try { if (await onSave(Object.fromEntries(new FormData(element)),element) !== false && element.isConnected) editor.close(); }
+    catch (e) { error.textContent = errorText(e); }
+    finally { submit.disabled = false; }
+  };
+  setup?.(element);
+  if (!editor.open) editor.showModal();
+}
+function addAccount(id) {
+  const account = state.ledger.accounts.find(a=>a.id===id);
+  form(account?'Edit account':'Add account','<div class="fields">'+input('Name','name',account?.name)+
+    choose('Type','kind',[['bank','Bank'],['cash','Cash'],['card','Credit card']],account?.kind)+
+    price('Starting balance (₹)','opening',asPrice(account?.opening ?? 0),true)+'</div><p class="muted">Enter a negative starting balance for credit card debt.</p>',
+    f=>commit(l=>upsert(l,'accounts',{id:account?.id ?? uid(),name:f.name.trim(),kind:f.kind,opening:amount(f.opening,true)})));
+}
+function addEntry(id,template=false) {
+  if (!accounts().length) { addAccount(); return; }
+  const item = state.ledger[template?'templates':'entries'].find(e=>e.id===id);
+  form(item && !template?'Edit transaction':'New transaction','<div class="fields">'+
+    choose('Type','kind',[['expense','Expense'],['income','Income'],['transfer','Transfer / card repayment']],item?.kind)+
+    choose('Account','account',accounts(),item?.account)+
+    '<div data-destination>'+choose('To account','to',accounts(),item?.to)+'</div>'+
+    price('Amount (₹)','amount',asPrice(item?.amount))+input('Date','date',item?.date ?? today(),'date')+
+    input('Merchant or note','note',item?.note,'text',false,240)+input('Category','category',item?.category,'text',false)+
+    input('Tags','tags',item?.tags,'text',false,160)+check('Cleared on statement','cleared',item?.cleared)+
+    input('Save as template with name','template','','text',false)+'</div>', f=>commit(l=>{
+      const entry = {kind:f.kind,account:f.account,to:f.kind==='transfer'?f.to:'',amount:amount(f.amount),
+        note:f.note.trim(),category:f.kind==='transfer'?'Transfer':f.category.trim() || categoryFor(l,f.note) || 'Uncategorized',tags:f.tags.trim()};
+      upsert(l,'entries',{...entry,id:!template && item?item.id:uid(),date:f.date,cleared:f.cleared==='on'});
+      if (f.template.trim()) upsert(l,'templates',{...entry,id:uid(),name:f.template.trim()});
+    }),'Save transaction',el=>{
+      const destination = el.querySelector('[data-destination]');
+      const toggle = () => { destination.hidden = el.elements.kind.value !== 'transfer'; el.elements.to.disabled = destination.hidden; };
+      el.elements.kind.onchange = toggle;
+      toggle();
+    });
+}
+const sorts = (a,b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id);
+const entryLabel = e => '<strong>'+esc(e.note || e.category)+'</strong><br><small>'+esc([e.date,accountName(e.account),e.kind==='transfer'?'→ '+accountName(e.to):e.category,e.tags,e.cleared?'Cleared':''].filter(Boolean).join(' · '))+'</small>';
+const entryAmount = e => '<strong>'+({expense:'−',income:'+',transfer:''}[e.kind])+money(e.amount)+'</strong>';
+function overview() {
+  const ledger = state.ledger, forecast = plan(ledger,today());
+  return heading('Overview','Your balances, commitments and recent activity.',button('New transaction','entry','',true))+
+    '<section class="panel hero"><h2>Safe to spend</h2><strong>'+money(forecast.safe)+'</strong><p class="muted">Cash less card debt, bills due by month end and goal reservations.</p></section>'+
+    '<div class="grid">'+[['Cash and bank',forecast.cash],['Card debt',forecast.debt],['Bills due',forecast.due],['Month-end cash',forecast.forecast]]
+      .map(([label,value])=>panel(label,'<strong class="stat">'+money(value)+'</strong>')).join('')+'</div>'+
+    panel('Accounts',list(ledger.accounts.map(a=>row('<strong>'+esc(a.name)+'</strong><br><small>'+esc(a.kind)+' · '+money(balance(ledger,a,today(),true))+' cleared</small>',
+      '<strong>'+money(balance(ledger,a,today()))+'</strong>'+button('Edit','account',a.id)+button('Reconcile','reconcile',a.id))), 'Add a bank, cash or card account to start.')+button('Add account','account'))+
+    panel('Recent activity',list(ledger.entries.toSorted(sorts).slice(0,6).map(e=>row(entryLabel(e),entryAmount(e)+button('Edit','entry',e.id))), 'Your transactions will appear here.'));
+}
+function ledgerRows() {
+  const entries = state.ledger.entries.filter(e=>[e.note,e.category,e.tags,accountName(e.account)].some(v=>v.toLowerCase().includes(filter.toLowerCase()))
+    && (!categoryFilter || e.category===categoryFilter));
+  return list(entries.toSorted(sorts).map(e=>row('<label class="check"><input type="checkbox" data-select="'+e.id+'" '+(selected.has(e.id)?'checked':'')+' aria-label="Select '+esc(e.note||e.category)+'"><span>'+entryLabel(e)+'</span></label>',
+    entryAmount(e)+button('Edit','entry',e.id))), 'No transactions match.');
+}
+function ledgerPage() {
+  return heading('Ledger','Enter, find and review transactions.',button('New transaction','entry','',true))+
+    panel('Transactions','<div class="fields">'+input('Search notes, categories, tags and accounts','search',filter,'search',false)+
+      choose('Category','categoryFilter',[['','All categories'],...[...new Set(state.ledger.entries.map(e=>e.category))].sort().map(c=>[c,c])],categoryFilter)+'</div>'+
+      '<div class="actions">'+button('Edit selected','bulk')+button('Import CSV','csv')+'</div><div id="results">'+ledgerRows()+'</div>')+
+    panel('Quick entry templates',list(state.ledger.templates.map(t=>row(esc(t.name),button('Use','template',t.id)+button('Delete','remove','templates/'+t.id))), 'Save a template name when entering a transaction.'));
+}
+const planning = {
+  budgets:{title:'Category budgets',one:'budget',fields:(r)=>input('Category','category',r.category)+price('Monthly cap (₹)','amount',asPrice(r.amount))+
+    input('First month','start',r.start ?? today().slice(0,7),'month')+check('Carry forward cumulative unused budget','rollover',r.rollover),
+  read:f=>({category:f.category.trim(),amount:amount(f.amount),start:f.start,rollover:f.rollover==='on'}),
+  detail:r=>esc(r.category)+'<br><small>'+money(r.spent)+' of '+money(r.cap)+' used</small>'},
+  goals:{title:'Savings goals',one:'goal',fields:r=>input('Name','name',r.name)+price('Target (₹)','target',asPrice(r.target))+price('Reserved (₹)','saved',asPrice(r.saved ?? 0)),
+  read:f=>({name:f.name.trim(),target:amount(f.target),saved:amount(f.saved)}),
+  detail:r=>esc(r.name)+'<br><small>'+money(r.saved)+' of '+money(r.target)+' reserved</small>'},
+  bills:{title:'Bills, subscriptions and EMIs',one:'reminder',fields:r=>input('Name','name',r.name)+price('Amount due (₹)','amount',asPrice(r.amount))+
+    input('Next due date','due',r.due ?? today(),'date')+choose('Repeat','repeat',[['once','Once'],['monthly','Monthly']],r.repeat),
+  read:(f,r)=>({name:f.name.trim(),amount:amount(f.amount),due:f.due,repeat:f.repeat,anchor:f.due===r.due?r.anchor:Number(f.due.slice(-2))}),
+  detail:r=>esc(r.name)+'<br><small>'+money(r.amount)+' · '+esc(r.due)+(r.due<today()?' · Overdue':'')+'</small>'},
+  rules:{title:'Merchant rules',one:'rule',fields:r=>input('When note contains','match',r.match)+input('Use category','category',r.category),
+  read:f=>({match:f.match.trim(),category:f.category.trim()}),detail:r=>esc(r.match)+' → '+esc(r.category)},
+};
+function planPage() {
+  const projection = plan(state.ledger,today());
+  return heading('Plan','Track what is due and reserve money for what matters.')+
+    Object.entries(planning).map(([key,config])=>panel(config.title,
+      list((key==='budgets'?projection.budgets:state.ledger[key]).map(r=>row(config.detail(r),
+        (key==='bills'?button('Record payment','pay',r.id):'')+button('Edit','plan-edit',key+'/'+r.id)+button('Delete','remove',key+'/'+r.id))),
+      'None yet.')+button('Add '+config.one,'plan-edit',key))).join('');
+}
+function settings() {
+  return heading('Settings','Manage your data, backups and optional cloud access.')+
+    panel('Data on this device','<p>Download a private JSON backup before clearing browser data or moving devices.</p><div class="actions">'+
+      button('Download backup','backup')+button('Restore backup','restore')+button('Import SpendSense CSV','csv')+button('Export transactions CSV','export-csv')+'</div>')+
+    panel('Install on your phone','<p>On Android, open the browser menu and choose Install or Add to Home screen. On iPhone, open Safari, tap Share, and choose Add to Home Screen.</p>')+
+    '<div id="cloud"></div>';
+}
+function render() {
+  for (const link of document.querySelectorAll('nav a')) {
+    if (link.hash === '#'+route()) link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
+  document.querySelector('#connection').textContent = navigator.onLine ? 'Online' : 'Offline';
+  main.innerHTML = {overview,ledger:ledgerPage,plan:planPage,settings,circles:()=>heading('Circles','Share expenses and confirm settlements.')+'<div id="cloud"></div>'}[route()]();
+  if (route()==='ledger') {
+    main.querySelector('[name=search]').oninput = event => {filter=event.target.value; main.querySelector('#results').innerHTML=ledgerRows();};
+    main.querySelector('[name=categoryFilter]').onchange = event => {categoryFilter=event.target.value; main.querySelector('#results').innerHTML=ledgerRows();};
+    main.querySelector('#results').onchange = event => {
+      const id = event.target.dataset.select;
+      if (id) event.target.checked?selected.add(id):selected.delete(id);
+    };
+  }
+  const cloud = document.querySelector('#cloud');
+  if (cloud) renderCloud({cloud,route:route(),getState:()=>state,update,form,button,panel,list,row,esc,input,choose,price,flash});
+}
+const actions = {
+  account:addAccount, entry:addEntry, template:id=>addEntry(id,true),
+  reconcile(id) {
+    const account = state.ledger.accounts.find(a=>a.id===id);
+    form('Reconcile '+esc(account.name),'<p>Mark transactions cleared from the ledger. Compare the cleared balance through the date with your statement.</p><div class="fields">'+
+      input('Statement date','date',today(),'date')+price('Statement closing balance (₹)','closing','',true)+'</div><p id="reconcile-result" role="status"></p>',(f,el)=>{
+      const delta=amount(f.closing,true)-balance(state.ledger,account,f.date,true);
+      el.querySelector('#reconcile-result').textContent = delta===0?'The cleared balance matches.':money(delta)+' difference (statement minus cleared balance).';
+      return false;
+    },'Compare balances');
+  },
+  'plan-edit'(value) {
+    const [key,id] = value.split('/'), config = planning[key], item = state.ledger[key].find(r=>r.id===id) ?? {};
+    form((id?'Edit ':'Add ')+config.one,'<div class="fields">'+config.fields(item)+'</div>',
+      f=>commit(l=>upsert(l,key,{id:id ?? uid(),...config.read(f,item)})));
+  },
+  pay(id) {
+    if (!accounts().length) {addAccount(); return;}
+    form('Record bill payment','<div class="fields">'+choose('Paid from','account',accounts())+input('Payment date','date',today(),'date')+'</div>',
+      f=>commit(l=>payBill(l,l.bills.find(b=>b.id===id),f.account,f.date)));
+  },
+  remove(value) {
+    const [key,id] = value.split('/');
+    form('Delete item','<p>Remove this item from your ledger?</p>',()=>commit(l=>{l[key]=l[key].filter(r=>r.id!==id);}), 'Delete');
+  },
+  bulk() {
+    if (!selected.size) {flash('Select at least one transaction.'); return;}
+    form('Edit '+selected.size+' selected','<div class="fields">'+input('New category','category','','text',false)+
+      input('Replace tags','tags','','text',false,160)+choose('Statement status','cleared',[['keep','Leave as is'],['yes','Mark cleared'],['no','Mark uncleared']])+
+      choose('Action','action',[['edit','Update selected'],['delete','Delete selected']])+'</div>',async f=>{
+      await commit(l=>{
+        if(f.action==='delete') l.entries=l.entries.filter(e=>!selected.has(e.id));
+        else for (const e of l.entries.filter(e=>selected.has(e.id))) {
+          if(f.category.trim() && e.kind!=='transfer') e.category=f.category.trim();
+          if(f.tags.trim()) e.tags=f.tags.trim();
+          if(f.cleared!=='keep') e.cleared=f.cleared==='yes';
+        }
+      },false);
+      selected.clear(); render();
+    },'Apply');
+  },
+  csv() {
+    if (!accounts().length) { addAccount(); return; }
+    let preview;
+    form('Import transaction CSV','<p>Use Date (YYYY-MM-DD) and Amount. Optional columns are Type, Category, and Note or Description. Without Type, negative amounts are expenses and positive amounts are income.</p><div class="fields">'+
+      choose('Account','account',accounts())+'<label>CSV file<input type="file" name="file" accept=".csv,text/csv" required></label></div><div id="preview"></div>', async (f,el)=>{
+      if(!preview) {
+        if(f.file.size>2_000_000) throw Error('Choose a CSV file smaller than 2 MB.');
+        preview = importPreview(state.ledger,await f.file.text(),f.account);
+        const ready = preview.filter(p=>p.status==='ready').length;
+        el.querySelector('#preview').innerHTML = '<p>'+ready+' ready · '+preview.filter(p=>p.status==='duplicate').length+' duplicates · '+preview.filter(p=>p.status==='invalid').length+' invalid</p>'+
+          list(preview.slice(0,10).map(p=>esc('Row '+p.line+' · '+p.status+(p.entry?' · '+p.entry.date+' · '+money(p.entry.amount)+' · '+p.entry.note:''))), 'No rows found.');
+        el.querySelector('button[type=submit]').textContent='Import '+ready+' rows';
+        return false;
+      }
+      const current = importPreview(state.ledger,await f.file.text(),f.account);
+      if(current.map(p=>p.status).join()!==preview.map(p=>p.status).join()) throw Error('The ledger changed. Reopen the import to refresh the preview.');
+      await commit(l=>l.entries.push(...current.filter(p=>p.status==='ready').map(p=>p.entry)));
+      flash('CSV import complete.');
+    },'Preview',el=>{el.onchange=()=>{preview=null;el.querySelector('#preview').replaceChildren();el.querySelector('button[type=submit]').textContent='Preview';};});
+  },
+  'export-csv'() {
+    const text = value => {
+      const clean = /^[\s]*[-+=@]/.test(value) ? "'" + value : value;
+      return '"' + clean.replace(/"/g,'""') + '"';
+    };
+    const lines = ['Date,Type,Amount,Category,Note,Account,To Account,Tags,Cleared',...state.ledger.entries.toSorted(sorts).map(e=>
+      [e.date,e.kind,asPrice(e.amount),text(e.category),text(e.note),text(accountName(e.account)),text(accountName(e.to)),text(e.tags),e.cleared?'Yes':'No'].join(','))];
+    const url = URL.createObjectURL(new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
+    const link=document.createElement('a'); link.href=url; link.download='rupeeweave-transactions-'+today()+'.csv'; link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  },
+  backup() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(state.ledger,null,2)],{type:'application/json'}));
+    const link=document.createElement('a'); link.href=url; link.download='rupeeweave-'+today()+'.json'; link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  },
+  restore() {
+    let preview;
+    form('Restore a RupeeWeave backup','<p>Download a backup of the current ledger first. Restoring replaces the ledger on this device.</p><label>JSON backup<input type="file" name="backup" accept=".json,application/json" required></label><p id="backup-preview"></p>',async (f,el)=>{
+      if (!preview) {
+        if (f.backup.size>12_000_000) throw Error('Choose a backup smaller than 12 MB.');
+        preview=validateLedger(JSON.parse(await f.backup.text()));
+        el.querySelector('#backup-preview').textContent=preview.accounts.length+' accounts and '+preview.entries.length+' transactions are ready to restore.';
+        el.querySelector('button[type=submit]').textContent='Replace ledger';
+        return false;
+      }
+      await update(next=>{next.ledger=preview;});
+      flash('Backup restored.');
+    },'Preview',el=>{el.onchange=()=>{preview=null;el.querySelector('#backup-preview').textContent='';el.querySelector('button[type=submit]').textContent='Preview';};});
+  },
+};
+main.addEventListener('click', event=>{
+  const target = event.target.closest('[data-action]');
+  if (!target || !actions[target.dataset.action]) return;
+  try {actions[target.dataset.action](target.dataset.id);}
+  catch(e) {flash(errorText(e));}
+});
+try {
+  state = await load();
+  render();
+  addEventListener('hashchange',()=>{render(); main.focus();});
+  addEventListener('online',render);
+  addEventListener('offline',render);
+  channel?.addEventListener('message',async ()=>{if (!revisionBusy) {state=await load();render();}});
+  navigator.serviceWorker?.register('./sw.js').catch(()=>flash('Offline installation could not be set up.'));
+} catch(e) {
+  main.textContent = errorText(e);
+}

@@ -1,0 +1,57 @@
+
+name: Verify
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+      - run: npx wrangler d1 migrations apply rupeeweave --local
+      - run: npx wrangler deploy --dry-run
+      - name: Exercise sync with local D1
+        run: |
+          npm run dev:cloud -- --ip 127.0.0.1 --port 8787 > "$RUNNER_TEMP/worker.log" 2>&1 &
+          worker=$!
+          trap 'kill "$worker" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl --silent --fail http://127.0.0.1:8787/ -o /dev/null; then break; fi
+            sleep 1
+          done
+          node --test tests/cloud-browser.test.mjs
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v test_logic
+      - run: python -m unittest -v test_desktop
+      - name: Build Windows portable ZIP
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP 'rupeeweave-python'
+          $archive = Join-Path $env:RUNNER_TEMP 'rupeeweave-python.zip'
+          Invoke-WebRequest https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip -OutFile $archive
+          Expand-Archive -LiteralPath $archive -DestinationPath $runtime
+          python package_windows.py --python-runtime $runtime
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpendSense-Windows-x64
+          path: SpendSense-Windows-x64.zip
+          if-no-files-found: error

@@ -11,3 +11,10 @@ __pycache__/
 *.zip
 .env
 .venv/
+node_modules/
+dist/
+.tooling/
+.wrangler/
+wrangler.local.jsonc
+.dev.vars*
+test-results/
